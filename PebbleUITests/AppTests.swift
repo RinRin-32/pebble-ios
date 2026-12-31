@@ -43,12 +43,13 @@ final class AppTests: XCTestCase {
         logIn()
 
         // What the page may do.
-        web.buttons["Ask me"].tap()
-        app.alerts.buttons["OK"].tap()
-        XCTAssert(web.staticTexts["Said yes"].waitForExistence(timeout: 5))
         // The microphone is for pebble's own page, not for a frame of another site.
         XCTAssert(web.staticTexts["Frame microphone: NotAllowedError"].waitForExistence(timeout: 10))
         web.buttons["Microphone"].tap()
+        // iOS asks for itself too; some simulators allow it without asking.
+        let ios = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons
+        let yes = ios.matching(NSPredicate(format: "label IN {'Allow', 'OK'}")).firstMatch
+        if yes.waitForExistence(timeout: 5) { yes.tap() }
         let said = web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Microphone'")).firstMatch
         XCTAssert(said.waitForExistence(timeout: 10))
         attach("microphone")
@@ -59,6 +60,21 @@ final class AppTests: XCTestCase {
         web.buttons["Save a file"].tap()
         XCTAssert(app.otherElements["ActivityListView"].waitForExistence(timeout: 10))
         attach("share")
+    }
+
+    /// The page stands still until its question is answered, so it has to appear.
+    func testThePageAsks() {
+        app.launchArguments = ["-address", server.absoluteString]
+        app.launch()
+        logIn()
+        let web = app.webViews.firstMatch
+        for (button, said) in [("OK", "Said yes"), ("Cancel", "Said no")] {
+            web.buttons["Ask me"].tap()
+            let answer = app.alerts.buttons[button].firstMatch
+            XCTAssert(answer.waitForExistence(timeout: 10), "No question from the page")
+            answer.tap()
+            XCTAssert(web.staticTexts[said].waitForExistence(timeout: 5))
+        }
     }
 
     func testCalendar() async throws {
@@ -216,7 +232,8 @@ final class AppTests: XCTestCase {
 
     private func allow(_ button: String) {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let allow = springboard.alerts.buttons[button]
+        // iOS 27 has each button twice, one inside the other.
+        let allow = springboard.alerts.buttons[button].firstMatch
         XCTAssert(allow.waitForExistence(timeout: 10))
         allow.tap()
     }

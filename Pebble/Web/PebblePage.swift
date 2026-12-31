@@ -37,6 +37,7 @@ final class PebblePage: NSObject {
     @ObservationIgnored private var microphone: NSKeyValueObservation?
     @ObservationIgnored private var downloads: [ObjectIdentifier: URL] = [:]
     private static let downloadFolder = FileManager.default.temporaryDirectory.appending(path: "Downloads")
+    private static let log = Logger(subsystem: "io.github.rinrin32.pebble.ios", category: "page")
     private static let world = WKContentWorld.world(name: "pebble-app")
 
     override init() {
@@ -315,10 +316,16 @@ extension PebblePage: WKUIDelegate {
     /// Nil means Cancel, or that nothing could be shown.
     private func ask(_ webView: WKWebView, _ message: String, cancel: Bool = true, text: String? = nil) async -> String?
     {
-        guard var top = webView.window?.rootViewController else { return nil }
+        guard var top = webView.window?.rootViewController else {
+            Self.log.error("Question: no window")
+            return nil
+        }
         while let next = top.presentedViewController { top = next }
         // UIKit would drop the question, and the page would wait for ever.
-        guard !top.isBeingDismissed, !(top is UIAlertController) else { return nil }
+        guard !top.isBeingDismissed, !(top is UIAlertController) else {
+            Self.log.error("Question: another one is in the way")
+            return nil
+        }
         return await withCheckedContinuation { continuation in
             let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
             if let text { alert.addTextField { $0.text = text } }
@@ -330,7 +337,8 @@ extension PebblePage: WKUIDelegate {
                 UIAlertAction(title: "OK", style: .default) { [weak alert] _ in
                     continuation.resume(returning: alert?.textFields?.first?.text ?? "")
                 })
-            top.present(alert, animated: true)
+            Self.log.notice("Question: showing")
+            top.present(alert, animated: true) { Self.log.notice("Question: shown") }
         }
     }
 }
