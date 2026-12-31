@@ -116,8 +116,11 @@ final class PebblePage: NSObject {
         // The login first: the rest may take long.
         await removeLogin()
         let store = view.configuration.websiteDataStore
-        await atMost(.seconds(5), "Removing the data") {
-            await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        var types = WKWebsiteDataStore.allWebsiteDataTypes()
+        // Only browsers may remove this. Here it fails, and on iOS 27 it can block for minutes.
+        if #available(iOS 26, *) { types.remove(WKWebsiteDataTypeScreenTime) }
+        await atMost(.seconds(5), "Removing the data") { [types] in
+            await store.removeData(ofTypes: types, modifiedSince: .distantPast)
         }
         await removeLogin()
         isForgetting = false
@@ -134,21 +137,20 @@ final class PebblePage: NSObject {
 
     /// WebKit waits for an answer of every page, and a page that hangs gives none. The work
     /// itself goes on after the limit.
-    private func atMost(_ limit: Duration, _ name: String, _ work: @escaping @MainActor () async -> Void) async {
+    private func atMost(_ limit: DispatchTimeInterval, _ name: String, _ work: @escaping @MainActor () async -> Void)
+        async
+    {
         let (finished, end) = AsyncStream<Bool>.makeStream()
         Task {
             await work()
             end.yield(true)
         }
-        let timer = Task {
-            try await Task.sleep(for: limit)
-            end.yield(false)
-        }
+        // Not `Task.sleep`: that waits for a free thread, and the system may have blocked them all.
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { end.yield(false) }
         for await inTime in finished {
             if !inTime { Self.log.error("\(name, privacy: .public) took too long, going on") }
             break
         }
-        timer.cancel()
     }
 
     /// Turns microphone and camera off and replaces the page with an empty one.
