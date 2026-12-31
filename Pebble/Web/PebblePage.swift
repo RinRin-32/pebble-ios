@@ -69,10 +69,12 @@ final class PebblePage: NSObject {
         config.preferences.isFraudulentWebsiteWarningEnabled = false
         // Voice mode speaks some time after the tap that started it.
         config.mediaTypesRequiringUserActionForPlayback = []
-        let source = try! String(
-            contentsOf: Bundle.main.url(forResource: "page", withExtension: "js")!, encoding: .utf8)
-        config.userContentController.addUserScript(
-            WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
+        for name in ["page", "feel"] {
+            let source = try! String(
+                contentsOf: Bundle.main.url(forResource: name, withExtension: "js")!, encoding: .utf8)
+            config.userContentController.addUserScript(
+                WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
+        }
         return WKWebView(frame: .zero, configuration: config)
     }
 

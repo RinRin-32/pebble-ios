@@ -52,6 +52,33 @@ import WebKit
         #expect(type as? String == "undefined")
     }
 
+    /// Also in new windows, which get their settings from the page that opened them.
+    @Test(.timeLimit(.minutes(1))) func feelsLikeAnApp() async throws {
+        let html = """
+            <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
+            <p>text</p><button>button</button>
+            """
+        let page = try await page(html)
+        page.view.frame = CGRect(x: 0, y: 0, width: 300, height: 600)
+        _ = try await page.view.evaluateJavaScript("window.open('/popup'); 1")
+        while page.popup == nil { await Task.yield() }
+        let popup = try #require(page.popup).view
+        popup.stopLoading()
+        popup.frame = page.view.frame
+        popup.loadHTMLString(html, baseURL: URL(string: "https://pebble.example.com"))
+        for view in [page.view, popup] {
+            while view.isLoading || view.scrollView.maximumZoomScale != 1 { await Task.yield() }
+            #expect(view.scrollView.minimumZoomScale == 1)
+            let styles = try await view.evaluateJavaScript(
+                """
+                const of = (name) => getComputedStyle(document.querySelector(name));
+                [of("p").webkitUserSelect, of("button").webkitUserSelect,
+                 of("button").webkitTapHighlightColor].join(" / ")
+                """)
+            #expect(styles as? String == "text / none / rgba(0, 0, 0, 0)")
+        }
+    }
+
     /// Without a tap a page opens nothing, neither a window nor the browser.
     @Test(.timeLimit(.minutes(1))) func windowsNeedATap() async throws {
         let page = PebblePage()

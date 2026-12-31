@@ -235,6 +235,35 @@ final class AppTests: XCTestCase {
         }
     }
 
+    /// It is an app, not a browser: nothing zooms, and links have no menu. Text can be copied.
+    func testFeelsLikeAnApp() {
+        app.launchArguments = ["-address", server.absoluteString]
+        app.launch()
+        let web = app.webViews.firstMatch
+        XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 20))
+        func expectNoZoom(_ after: String) {
+            web.buttons["Zoom"].tap()
+            let said = web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Zoomed to'")).firstMatch
+            XCTAssert(said.waitForExistence(timeout: 5))
+            XCTAssertEqual(said.label, "Zoomed to 1.00", after)
+        }
+        // iOS enlarges a page when a field with small text gets the focus.
+        web.textFields["Note"].tap()
+        web.textFields["Note"].typeText("x")
+        XCTAssertEqual(web.textFields["Note"].value as? String, "x")
+        expectNoZoom("typing")
+        web.staticTexts["Words to copy"].doubleTap()
+        expectNoZoom("double tap")
+        web.pinch(withScale: 2, velocity: 2)
+        expectNoZoom("pinch")
+        web.links["Other site"].press(forDuration: 1.5)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copy'")).count, 0, "link")
+        web.images["Picture"].press(forDuration: 1.5)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copy'")).count, 0, "picture")
+        web.staticTexts["Words to copy"].press(forDuration: 1.5)
+        XCTAssert(app.menuItems["Copy"].waitForExistence(timeout: 5) || app.buttons["Copy"].exists)
+    }
+
     // MARK: Helpers
 
     private var result: XCUIElement { app.staticTexts["result"] }
