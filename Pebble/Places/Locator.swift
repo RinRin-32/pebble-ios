@@ -51,7 +51,12 @@ final class Locator: NSObject, PlaceStore, CLLocationManagerDelegate {
 
     func name(of coordinate: Coordinate) async -> String? {
         let location = CLLocation(latitude: coordinate.lat, longitude: coordinate.lon)
-        let found = try? await CLGeocoder().reverseGeocodeLocation(location).first
+        nonisolated(unsafe) let geocoder = CLGeocoder()
+        let found = await withTaskCancellationHandler {
+            try? await geocoder.reverseGeocodeLocation(location).first
+        } onCancel: {
+            Task { @MainActor in geocoder.cancelGeocode() }
+        }
         return found?.locality ?? found?.subAdministrativeArea ?? found?.administrativeArea
     }
 
@@ -61,8 +66,13 @@ final class Locator: NSObject, PlaceStore, CLLocationManagerDelegate {
         request.region = MKCoordinateRegion(
             center: CLLocationCoordinate2D(latitude: center.lat, longitude: center.lon),
             latitudinalMeters: radius * 2, longitudinalMeters: radius * 2)
+        nonisolated(unsafe) let search = MKLocalSearch(request: request)
         do {
-            return try await MKLocalSearch(request: request).start().mapItems.map(Place.init)
+            return try await withTaskCancellationHandler {
+                try await search.start().mapItems.map(Place.init)
+            } onCancel: {
+                Task { @MainActor in search.cancel() }
+            }
         } catch let error as MKError where error.code == .placemarkNotFound {
             return []
         }

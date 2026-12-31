@@ -147,5 +147,5 @@ struct Allowed: Equatable {
 }
 
 extension UIApplication {
-    fileprivate var isInFront: Bool { applicationState != .background }
+    fileprivate var isInFront: Bool { applicationState == .active }
 }

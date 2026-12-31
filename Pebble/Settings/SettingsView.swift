@@ -125,11 +125,11 @@ struct SettingsView: View {
                 }
             }
         } footer: {
-            if settings.access.location {
-                Text(
-                    "For places near you. pebble can ask only while the app is in front, and you see it each time. "
-                        + "Without “Exact position” it learns only the area. Searches go to Apple Maps.")
-            }
+            Text(
+                "For places near you. What pebble learns stays in the chat, for everyone who can read it. "
+                    + "pebble can ask only while the app is in front, and you see it each time. "
+                    + "Without “Exact position” it learns only the area. "
+                    + "Apple is asked for places and for the name of the town.")
         }
     }
 
