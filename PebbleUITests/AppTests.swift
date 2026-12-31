@@ -92,7 +92,8 @@ final class AppTests: XCTestCase {
 
         // Calendar: off, then on with one calendar, first for reading only.
         web.buttons["App settings"].tap()
-        let calendar = app.switches["Calendar"]
+        show("Calendar and reminders")
+        let calendar = app.switches["Let pebble see your calendar"]
         XCTAssert(calendar.waitForExistence(timeout: 5))
         XCTAssertEqual(calendar.value as? String, "0")
         calendar.flip()
@@ -102,8 +103,7 @@ final class AppTests: XCTestCase {
 
         var lists = try await ask("calendar_list")
         XCTAssertEqual(data(lists)["calendars"] as? [[String: String]], [], "nothing is picked yet")
-        // The simulator's own calendar has the same name as the switch above it.
-        app.switches.matching(identifier: "Calendar").element(boundBy: 1).flip()
+        app.switches["Calendar"].flip()  // the simulator's own
         lists = try await ask("calendar_list")
         let found = try XCTUnwrap(data(lists)["calendars"] as? [[String: Any]])
         XCTAssertEqual(found.count, 1)
@@ -151,7 +151,7 @@ final class AppTests: XCTestCase {
 
         // Disconnected in pebble: it stays so until the person connects again.
         _ = try await post("fake/drop", ["code": 4003])
-        app.swipeUp()
+        show("General")
         app.buttons["Connect again"].tap()
         answer = try await ask("calendar_list")
         XCTAssertEqual(answer["ok"] as? Bool, true)
@@ -164,7 +164,6 @@ final class AppTests: XCTestCase {
         answer = try await ask("calendar_list")
         XCTAssertEqual(answer["ok"] as? Bool, true)
         web.buttons["App settings"].tap()
-        XCTAssert(calendar.waitForExistence(timeout: 5))
         try logOut()
         answer = try await ask("calendar_list")
         XCTAssertEqual(answer["error"] as? String, "no device")
@@ -175,13 +174,14 @@ final class AppTests: XCTestCase {
         app.launch()
         logIn()
         app.webViews.firstMatch.buttons["App settings"].tap()
-        let reminders = app.switches.matching(identifier: "Reminders")
-        XCTAssert(reminders.firstMatch.waitForExistence(timeout: 5))
-        reminders.firstMatch.flip()
+        show("Calendar and reminders")
+        let reminders = app.switches["Let pebble see your reminders"]
+        XCTAssert(reminders.waitForExistence(timeout: 5))
+        reminders.flip()
         allow("Allow")
-        // The simulator's own list has the same name as the switch above it.
-        XCTAssert(reminders.element(boundBy: 1).waitForExistence(timeout: 10))
-        reminders.element(boundBy: 1).flip()
+        let own = app.switches["Reminders"]  // the simulator's own
+        XCTAssert(own.waitForExistence(timeout: 10))
+        own.flip()
 
         let lists = try await ask("reminder_lists")
         let list = try XCTUnwrap((data(lists)["lists"] as? [[String: Any]])?.first, "\(lists)")
@@ -212,13 +212,13 @@ final class AppTests: XCTestCase {
         app.launch()
         logIn()
         app.webViews.firstMatch.buttons["App settings"].tap()
-        let location = app.switches["Location"]
-        show(location)
+        show("Location")
+        let location = app.switches["Let pebble use your location"]
+        XCTAssert(location.waitForExistence(timeout: 5))
         location.flip()
         allow("Allow While Using App")
         let exact = app.switches["Exact position"]
         XCTAssert(exact.waitForExistence(timeout: 10))
-        show(exact)
         var answer = try await ask("location_get")
         // iOS makes it rough as well, by some kilometres.
         let lat = try XCTUnwrap(data(answer)["lat"] as? Double, "\(answer)")
@@ -230,6 +230,7 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(exact.value as? String, "1")
         answer = try await ask("location_get")
         XCTAssertEqual(try XCTUnwrap(data(answer)["lat"] as? Double, "\(answer)"), 48.8584, accuracy: 0.0005)
+        back.tap()
         app.buttons["Done"].firstMatch.tap()
         _ = try await ask("location_get")
         XCTAssert(app.staticTexts["pebble asked where you are"].waitForExistence(timeout: 5))
@@ -260,7 +261,6 @@ final class AppTests: XCTestCase {
         let web = app.webViews.firstMatch
         logIn()
         web.buttons["App settings"].tap()
-        XCTAssert(app.switches.matching(identifier: "Calendar").firstMatch.waitForExistence(timeout: 5))
         try logOut()
         app.terminate()
         app.launch()
@@ -313,14 +313,21 @@ final class AppTests: XCTestCase {
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 10))
     }
 
-    /// For iOS a row can be tapped as soon as its first line is on the screen, but its middle may not be.
-    private func show(_ row: XCUIElement) {
-        for _ in 0..<4 where row.frame.maxY > app.frame.maxY - 40 { app.swipeUp() }
+    /// The button of iOS that leads back to the list of the settings.
+    private var back: XCUIElement { app.navigationBars.buttons["Settings"] }
+
+    /// One part of the settings, with the settings open.
+    private func show(_ section: String) {
+        if back.exists { back.tap() }
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", section)).firstMatch
+        XCTAssert(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssert(app.navigationBars[section].waitForExistence(timeout: 5))
     }
 
     /// With the settings open.
     private func logOut() throws {
-        app.swipeUp()
+        show("General")
         app.buttons["Log out"].firstMatch.tap()
         XCTAssert(app.staticTexts["Log out of pebble on this device?"].waitForExistence(timeout: 5))
         let buttons = app.buttons.matching(identifier: "Log out").allElementsBoundByIndex

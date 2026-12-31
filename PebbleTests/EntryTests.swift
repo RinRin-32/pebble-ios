@@ -101,24 +101,6 @@ private actor FakeStore: EntryStore {
         #expect(await store.writes == cases.count)
     }
 
-    /// "Look again" would cut the text again, for ever.
-    @Test func aShortenedTextIsNamed() async {
-        let cut = JSONValue.string("Bring… (shortened)")
-        var params: [String: JSONValue] = ["id": "e"]
-        let store = FakeStore(events: [event()], items: [Reminder(id: "r", listID: "home", title: "Milk")])
-        let start = JSONValue.string(Self.start)
-        for expect: JSONValue in [
-            ["title": "Dentist", "start": start, "notes": cut], ["title": "Dentist", "start": start, "location": cut],
-            ["title": cut, "start": start],
-        ] {
-            params["expect"] = expect
-            #expect(await run(.calendarDelete, .object(params), store: store) == .failure(.shortened))
-        }
-        let item: JSONValue = ["id": "r", "expect": ["title": cut], "done": .bool(true)]
-        #expect(await run(.reminderComplete, item, store: store) == .failure(.shortened))
-        #expect(await store.writes == 0)
-    }
-
     @Test func notesAndLocationAreCompared() async {
         var full = event()
         (full.notes, full.location) = ("Bring\nthe card", "Main street")
@@ -315,6 +297,30 @@ private actor FakeStore: EntryStore {
         let data = try await run(.calendarUpdate, change(), store: FakeStore(events: [full])).get()
         #expect(data["event"]?["title"] == "Doctor")
         #expect(try AppFrame.result(id: "1", .success(data)).encoded().utf8.count < 100_000)
+    }
+
+    /// "Look again" alone would lead to the same shortened text for ever.
+    @Test func aShortenedTextSaysSo() async throws {
+        var full = event()
+        full.notes = String(repeating: "x", count: 20_000)
+        let title = String(repeating: "y", count: 20_000)
+        let store = FakeStore(events: [full], items: [Reminder(id: "r", listID: "home", title: title)])
+        let range: JSONValue = ["start": "2027-03-01", "end": "2027-03-01"]
+        guard case .array(let events)? = try await run(.calendarEvents, range, store: store).get()["events"],
+            case .array(let items)? = try await run(.reminderItems, store: store).get()["items"]
+        else { throw DeviceError.gone }
+        let seen: JSONValue = [
+            "title": "Dentist", "start": .string(Self.start), "notes": try #require(events[0]["notes"]),
+        ]
+        #expect(
+            await run(.calendarUpdate, ["id": "e", "expect": seen, "notes": "x"], store: store) == .failure(.shortened))
+        #expect(await run(.calendarDelete, ["id": "e", "expect": seen], store: store) == .failure(.shortened))
+        let done: JSONValue = [
+            "id": "r", "expect": ["title": try #require(items[0]["title"])], "done": .bool(true),
+        ]
+        #expect(await run(.reminderComplete, done, store: store) == .failure(.shortened))
+        #expect(await store.writes == 0)
+        #expect(await run(.calendarDelete, delete(title: "Other"), store: store) == .failure(.changed))
     }
 
     @Test func whatMayBeSavedIsNeverNotDone() async {
