@@ -1,6 +1,8 @@
 import AppIntents
 import Foundation
+import PebbleProtocol
 import Testing
+import UIKit
 import os
 
 @testable import Pebble
@@ -13,6 +15,8 @@ private final class FakeServer: URLProtocol {
         /// Answers to `history`, one after the other.
         var histories: [String] = []
         var status = 200
+        /// The answer to the question gets lost with this error.
+        var error: URLError.Code?
         /// The events stay open, as with a long answer.
         var hangs = false
         var cookie: String?
@@ -31,6 +35,13 @@ private final class FakeServer: URLProtocol {
     override func stopLoading() {}
     override func startLoading() {
         let path = request.url!.path()
+        if let error = Self.state.withLock({ state in
+            if state.error != nil { state.calls.append(path) }
+            return state.error
+        }) {
+            client?.urlProtocol(self, didFailWithError: URLError(error))
+            return
+        }
         let (method, cookie) = (request.httpMethod ?? "", request.value(forHTTPHeaderField: "Cookie"))
         let (status, body, hangs) = Self.state.withLock { state -> (Int, String, Bool) in
             state.calls.append("\(method) \(path)")
@@ -102,14 +113,43 @@ private final class FakeServer: URLProtocol {
         #expect(try await ask(.init(events: states("thinking"))) == .later(Self.chat))
     }
 
-    @Test(arguments: [(401, AskProblem.loggedOut), (400, .refused), (503, .unreachable(.serverDown))])
+    @Test(arguments: [
+        (401, AskProblem.loggedOut), (400, .refused), (503, .unreachable(.serverDown)),
+        (500, .maybeAsked), (502, .maybeAsked), (504, .maybeAsked),
+    ])
     func tellsWhatIsWrong(status: Int, problem: AskProblem) async {
         await #expect(throws: problem) { try await ask(.init(status: status)) }
         #expect(calls().count == 1)
     }
 
+    /// Only errors from before sending may lead the person to ask again.
+    @Test(arguments: [
+        (URLError.Code.timedOut, AskProblem.maybeAsked), (.networkConnectionLost, .maybeAsked),
+        (.badServerResponse, .maybeAsked), (.notConnectedToInternet, .unreachable(.offline)),
+        (.cannotFindHost, .unreachable(.unknownName)), (.cannotConnectToHost, .unreachable(.noAnswer)),
+        (.serverCertificateUntrusted, .unreachable(.badCertificate)),
+    ])
+    func aLostAnswerIsNotAskedTwice(error: URLError.Code, problem: AskProblem) async {
+        await #expect(throws: problem) { try await ask(.init(error: error)) }
+        #expect(calls().count == 1)
+    }
+
+    @Test func aLongQuestionIsNotCut() async throws {
+        let api = PebbleAPI(
+            address: try ServerAddress("https://pebble.example.com"), cookie: "a=b",
+            session: FakeServer.session(.init()))
+        // Python counts the parts of a composed character.
+        for text in [String(repeating: "x", count: 4097), String(repeating: "e\u{301}", count: 2049)] {
+            await #expect(throws: AskProblem.tooLong) { try await Ask(api: api).run(text) }
+        }
+        #expect(calls().isEmpty)
+    }
+
+    /// Also not from an unlocked Apple Watch.
     @Test func askingNeedsAnUnlockedPhone() {
-        #expect(AskPebble.authenticationPolicy == .requiresAuthentication)
+        #expect(AskPebble.authenticationPolicy == .requiresLocalDeviceAuthentication)
+        #expect(NewChat.authenticationPolicy == .requiresLocalDeviceAuthentication)
+        #expect(StartVoiceMode.authenticationPolicy == .requiresLocalDeviceAuthentication)
         #expect(NewChat.openAppWhenRun && StartVoiceMode.openAppWhenRun)
     }
 
@@ -117,5 +157,135 @@ private final class FakeServer: URLProtocol {
         #expect("## Title\n- **One** and `two`\n1. [Link](https://example.com)".spoken == "Title\nOne and two\n1. Link")
         let long = String(repeating: "A sentence here. ", count: 100).spoken
         #expect(long.count < 650 && long.hasSuffix("A sentence here… The rest is in pebble."))
+    }
+}
+
+/// Questions through the model: what ends them, and what they may use.
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) final class QuestionTests {
+    private let defaults: UserDefaults
+    private let name: String
+    private let address = try! ServerAddress("http://localhost:1")
+    private var state = UIApplication.State.active
+    private var isUnlocked = true
+
+    init() { (defaults, name) = testDefaults() }
+    deinit { UserDefaults.standard.removePersistentDomain(forName: name) }
+
+    private func model(_ server: FakeServer.State) -> AppModel {
+        let login = HTTPCookie(properties: [
+            .name: ServerAddress.loginName, .value: "x", .domain: "localhost", .path: "/",
+            .expires: Date.now + 3600,
+        ])!
+        let settings = Settings(defaults: defaults)
+        settings.use(address)
+        settings.shortcuts = true
+        settings.access.calendar = true
+        return AppModel(
+            settings: settings, data: FakeData([login]), limit: Limit { _, _ in },
+            look: { Allowed(entries: [.event], location: false) },
+            phone: Phone(state: { [unowned self] in state }, isUnlocked: { [unowned self] in isUnlocked }),
+            web: FakeServer.session(server))
+    }
+
+    /// pebble is at work and does not end by itself.
+    private static let working = FakeServer.State(
+        events: "data: {\"type\": \"state_change\", \"state\": \"thinking\"}\n\n", hangs: true)
+
+    private func calls() -> [String] { FakeServer.state.withLock { $0.calls } }
+    private func untilAsked() async {
+        while !calls().contains(where: { $0.hasSuffix("/events") }) { await Task.yield() }
+    }
+    private func request(_ action: Action, chat: String) -> DeviceRequest {
+        DeviceRequest(
+            id: "1", session: ChatSession(id: chat, title: ""), action: action, params: [:],
+            deadline: .now + .seconds(5))
+    }
+
+    enum End: CaseIterable { case switchOff, logOut, newAddress, lock }
+
+    @Test(arguments: End.allCases) func aRunningQuestionStops(_ end: End) async throws {
+        let model = model(Self.working)
+        let visit = Task { try await model.ask("Hi") }
+        await untilAsked()
+        let problem: AskProblem
+        switch end {
+        case .switchOff:
+            model.settings.shortcuts = false
+            problem = .switchedOff
+        case .logOut:
+            await model.logOut()
+            problem = .loggedOut
+        case .newAddress:
+            await model.use(try ServerAddress("http://localhost:2"))
+            problem = .loggedOut
+        case .lock:
+            NotificationCenter.default.post(
+                name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+            problem = .locked
+        }
+        await #expect(throws: problem) { try await visit.value }
+        #expect(!calls().contains { $0.hasSuffix("/history") })
+        // Nor does it go on in the app afterwards.
+        model.open(Chat(id: "c1", node: "n1"), from: 0)
+        #expect(model.page.waiting == nil)
+    }
+
+    @Test func aQuestionGoesOnInTheApp() async throws {
+        let model = model(.init(events: "data: {\"type\": \"state_change\", \"state\": \"attention\"}\n\n"))
+        let (outcome, visit) = try await model.ask("Hi")
+        let chat = Chat(id: "c1", node: "n1")
+        #expect(outcome == .later(chat))
+        model.showsSettings = true
+        model.open(chat, from: visit)
+        #expect(model.page.waiting == .open(chat) && !model.showsSettings)
+    }
+
+    @Test func aLockedPhoneAsksNothing() async {
+        let model = model(Self.working)
+        isUnlocked = false
+        await #expect(throws: AskProblem.locked) { try await model.ask("Hi") }
+        #expect(calls().isEmpty)
+    }
+
+    /// Siri can start the app without opening it.
+    @Test func connectsOnlyInFront() async {
+        state = .background
+        let model = model(.init())
+        model.permissionsChanged()
+        await model.device.settled(within: .seconds(1))
+        #expect(model.device.state == .off)
+        state = .active
+        model.phaseChanged(.active)
+        await model.device.settled(within: .seconds(5))
+        #expect(model.device.state != .off)
+    }
+
+    @Test(arguments: [
+        (Action.calendarList, "your calendar"), (.reminderLists, "your reminders"), (.locationGet, "your location"),
+    ])
+    func aQuestionFromBehindGetsNothingOfThePhone(action: Action, what: String) async throws {
+        state = .background
+        let model = model(Self.working)
+        let asked = Task { try await model.ask("Hi") }
+        await untilAsked()
+        // Another chat is refused as well, but says nothing about this question.
+        for chat in ["other", "c1"] {
+            guard case .failure(let error) = await model.answer(request(action, chat: chat)) else {
+                Issue.record("answered \(chat)")
+                continue
+            }
+            #expect(error == .notInFront)
+        }
+        #expect(
+            try await asked.value.0
+                == .needsApp(Ask.Need(chatID: "c1", what: what), Chat(id: "c1", node: "n1")))
+        #expect(model.device.state == .off, "closed again")
+    }
+
+    @Test func aTypedAddressIsNotDropped() {
+        let model = model(.init())
+        (model.showsSettings, model.hasUnsavedAddress) = (true, true)
+        #expect(throws: AskProblem.notSaved) { try model.openFromShortcut(.newChat) }
+        #expect(model.showsSettings)
     }
 }

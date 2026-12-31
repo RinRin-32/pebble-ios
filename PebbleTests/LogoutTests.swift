@@ -5,7 +5,7 @@ import WebKit
 @testable import Pebble
 
 /// What the pages stored, without WebKit. It can stop answering.
-@MainActor private final class FakeData: WebData {
+@MainActor final class FakeData: WebData {
     var cookies: [HTTPCookie]
     /// How many more questions it answers. The others wait for `answerAll`.
     var answers = Int.max

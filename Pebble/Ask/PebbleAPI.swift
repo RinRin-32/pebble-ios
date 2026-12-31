@@ -8,13 +8,19 @@ struct Chat: Equatable, Sendable {
 }
 
 enum AskProblem: Error, Equatable, CustomLocalizedStringResourceConvertible {
-    case switchedOff, noAddress, loggedOut, refused, unreachable(ConnectionCheck)
+    case switchedOff, noAddress, loggedOut, locked, notSaved, tooLong, refused, unreachable(ConnectionCheck)
+    /// The question may have arrived, so asking again could start a second chat.
+    case maybeAsked
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .switchedOff: "Switch on “Siri and Shortcuts” in pebble's App settings first."
         case .noAddress: "Open pebble and enter its address first."
         case .loggedOut: "Open pebble and log in first."
+        case .locked: "The phone was locked. If pebble got the question, the answer is in the app."
+        case .notSaved: "The address in pebble's App settings is not saved yet. Save it or discard it first."
+        case .tooLong: "This is too long. pebble takes up to \(PebbleAPI.maxQuestion) characters here."
+        case .maybeAsked: "pebble may have got the question. Look in pebble before you ask again."
         case .refused: "pebble could not start the chat."
         case .unreachable(let check): "\(check.message)"
         }
@@ -28,6 +34,8 @@ struct PebbleAPI: Sendable {
     let address: ServerAddress
     let cookie: String
     var session = PebbleAPI.session
+    /// pebble cuts a first message here without a word. Counted as Python does.
+    static let maxQuestion = 4096
 
     static let session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     static var config: URLSessionConfiguration {
@@ -43,11 +51,21 @@ struct PebbleAPI: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(
             ["node_id": "auto", "persona": "chat", "initial_message": message])
-        let (data, response) = try await session.data(for: request)
-        let answer = try JSONDecoder().decode(JSONValue.self, from: try check(data, response))
-        guard let id = answer["correlation_id"]?.string ?? answer["ws_id"]?.string,
-            let node = answer["target_node"]?.string
-        else { throw AskProblem.refused }
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            guard (error as? URLError)?.isBeforeSending == true else { throw AskProblem.maybeAsked }
+            throw AskProblem.unreachable(ConnectionCheck(error, address: address, tailscaleOn: Tailscale.isOn))
+        }
+        // 503 is pebble's own "nothing can take this". The others can come after the chat began.
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status >= 500, status != 503 { throw AskProblem.maybeAsked }
+        let body = try check(data, response)
+        let answer = try? JSONDecoder().decode(JSONValue.self, from: body)
+        guard let id = answer?["correlation_id"]?.string ?? answer?["ws_id"]?.string,
+            let node = answer?["target_node"]?.string
+        else { throw AskProblem.maybeAsked }
         return Chat(id: id, node: node)
     }
 
@@ -96,8 +114,21 @@ struct PebbleAPI: Sendable {
         switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
         case 200..<300: return data
         case 401: throw AskProblem.loggedOut
-        case 502...504: throw AskProblem.unreachable(.serverDown)
+        case 503: throw AskProblem.unreachable(.serverDown)
         default: throw AskProblem.refused
+        }
+    }
+}
+
+extension URLError {
+    /// Nothing was sent for certain. After any other error the server may have the request.
+    fileprivate var isBeforeSending: Bool {
+        switch code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive, .cannotFindHost,
+            .dnsLookupFailed, .cannotConnectToHost, .secureConnectionFailed, .serverCertificateUntrusted,
+            .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
+            true
+        default: false
         }
     }
 }

@@ -245,6 +245,43 @@ import WebKit
         #expect(try await did(page) == "new voice")
     }
 
+    /// Also when voice mode already waits in the page.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aNewerActionReplacesVoiceMode(waits: Bool) async throws {
+        let page = try await page(Self.shell)
+        page.perform(.voice)
+        while waits, try await page.view.evaluateJavaScript("window.pebbleAppAction ?? 0") as? Int != 1 {
+            await Task.yield()
+        }
+        page.perform(.open(Chat(id: "c", node: "n")))
+        _ = try await page.view.evaluateJavaScript(
+            "document.querySelector('.composer-voice-btn').hidden = false; start(); 1")
+        while try await did(page) == "" { await Task.yield() }
+        #expect(try await did(page) == "interactive,c,n")
+    }
+
+    /// Asleep too long, or logged out while it waits for the button.
+    @Test(.timeLimit(.minutes(1)), arguments: [(0, ""), (60_000, "new")])
+    func voiceModeDoesNotStartLate(milliseconds: Int, before: String) async throws {
+        let page = try await page(Self.shell)
+        _ = try await page.view.evaluateJavaScript(
+            """
+            start();
+            TS_APP.newChat = () => {
+              did.push("new");
+              document.getElementById("login-overlay").style.display = "";
+              document.querySelector(".composer-voice-btn").hidden = false;
+            };
+            1
+            """)
+        let done = try await page.view.callAsyncJavaScript(
+            PebblePage.actionScript,
+            arguments: ["action": "voice", "id": "", "node": "", "number": 1, "milliseconds": milliseconds],
+            contentWorld: .page)
+        #expect(done as? Bool == false)
+        #expect(try await did(page) == before)
+    }
+
     @Test(.timeLimit(.minutes(1))) func shortcutsNeedTheirSwitchAndALogin() async throws {
         let (defaults, name) = testDefaults()
         defer { defaults.removePersistentDomain(forName: name) }

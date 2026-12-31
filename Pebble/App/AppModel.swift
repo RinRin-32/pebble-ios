@@ -18,7 +18,18 @@ final class AppModel {
     private(set) var allowed: Allowed
     @ObservationIgnored private let look: () -> Allowed
     let device: DeviceConnection
+    /// Answers a request of pebble, for the connection.
+    @ObservationIgnored let answer: DeviceConnection.Handler
     var showsSettings = false
+    /// An address was typed in the settings and is not saved yet.
+    @ObservationIgnored var hasUnsavedAddress = false
+    @ObservationIgnored private let phone: Phone
+    @ObservationIgnored private let web: URLSession
+    @ObservationIgnored private var questions: [Question] = []
+    /// Another number after a logout, a new address or switching the shortcuts off:
+    /// what began before must not go on.
+    @ObservationIgnored private var visit = 0
+    @ObservationIgnored private var lock: (any NSObjectProtocol)?
     /// Logging out, or going to another address. It can take half a minute.
     private(set) var isLeaving = false
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
@@ -28,29 +39,46 @@ final class AppModel {
 
     init(
         settings: Settings = Settings(), data: any WebData = WebKitData(), limit: Limit = Limit(),
-        look: @escaping () -> Allowed = { .now }
+        look: @escaping () -> Allowed = { .now }, phone: Phone = Phone(), web: URLSession = PebbleAPI.session
     ) {
+        (self.phone, self.web) = (phone, web)
         (self.look, allowed) = (look, look())
         self.settings = settings
         page = PebblePage(defaults: settings.defaults, data: data, limit: limit)
         let entries = EntryService(store: store) { await settings.access }
         let shown = Shown()
+        let gate = Gate()
         let places = PlaceService(
-            store: locator, access: { await settings.access }, isInFront: { await UIApplication.shared.isInFront },
+            store: locator, access: { await settings.access }, isInFront: { await phone.state() == .active },
             used: { await shown.tell($0) })
+        answer = { request in
+            guard await gate.opens(request) else { return .failure(.notInFront) }
+            return request.action.isPlace ? await places.handle(request) : await entries.handle(request)
+        }
         device = DeviceConnection(
             settings: settings,
             around: .init(
                 status: {
-                    DeviceStatus(settings.access, hasLocation: Locator.hasAccess, hasAccess: EventKitStore.hasAccess)
+                    let allowed = look()
+                    return DeviceStatus(
+                        settings.access, hasLocation: allowed.location, hasAccess: allowed.entries.contains)
                 },
-                login: { [page] in await page.login(for: $0) })
-        ) { request in
-            request.action.isPlace ? await places.handle(request) : await entries.handle(request)
-        }
+                login: { [page] in await page.login(for: $0) }),
+            handle: answer)
         shown.show = { [weak self] in self?.show($0) }
         page.openSettings = { [weak self] in self?.showsSettings = true }
-        page.loginChanged = { [weak self] in self?.device.restart() }
+        page.loginChanged = { [weak self] in
+            guard let self else { return }
+            if !page.hasLogin { stopQuestions(.loggedOut) }
+            device.restart()
+        }
+        gate.asked = { [weak self] in self?.mayUse($0) == true }
+        // Siri can start the app without opening it. Then nothing is given out.
+        device.suspend()
+        settings.shortcutsOff = { [weak self] in self?.stopQuestions(.switchedOff) }
+        lock = NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.stopQuestions(.locked) } }
         settings.accessReduced = { [weak self] in self?.device.accessReduced() }
         if page.hasToFinishLogout {
             // Logging out needs it, also when this start does not get further.
@@ -71,6 +99,7 @@ final class AppModel {
         guard !isLeaving else { return }
         isLeaving = true
         defer { isLeaving = false }
+        stopQuestions(.loggedOut)
         await starting?.value
         guard address != settings.address else { return }
         device.disconnect()
@@ -84,6 +113,7 @@ final class AppModel {
         guard !isLeaving else { return }
         isLeaving = true
         defer { isLeaving = false }
+        stopQuestions(.loggedOut)
         await starting?.value
         device.disconnect()
         guard await page.forget() else { return }
@@ -91,20 +121,68 @@ final class AppModel {
         device.restart()
     }
 
-    /// Asks pebble in a new chat, for Siri and shortcuts.
-    func ask(_ question: String) async throws -> Ask.Outcome {
+    /// Asks pebble in a new chat, for Siri and shortcuts. `open` needs the number.
+    func ask(_ question: String) async throws -> (Ask.Outcome, visit: Int) {
         guard settings.shortcuts else { throw AskProblem.switchedOff }
         guard let address = settings.address else { throw AskProblem.noAddress }
+        guard !isLeaving else { throw AskProblem.loggedOut }
+        let (mine, visit) = (Question(), visit)
+        questions.append(mine)
+        defer {
+            questions.removeAll { $0 === mine }
+            if questions.isEmpty, !isOpen { device.suspend() }
+        }
         // Siri may have started the app just now, with a logout still to finish.
         await starting?.value
-        guard let cookie = await page.login(for: address) else { throw AskProblem.loggedOut }
-        return try await Ask(api: PebbleAPI(address: address, cookie: cookie)).run(question)
+        let cookie = await page.login(for: address)
+        guard phone.isUnlocked() else { throw AskProblem.locked }
+        try mine.check()
+        guard let cookie else { throw AskProblem.loggedOut }
+        if !isOpen {
+            // Only to learn whether pebble needs something of the phone: `mayUse` refuses it.
+            device.resume()
+            await device.settled(within: .seconds(2))
+            try mine.check()
+        }
+        let ask = Ask(api: PebbleAPI(address: address, cookie: cookie, session: web), refused: mine.refused)
+        let work = Task { try await ask.run(question) }
+        mine.work = work
+        let result = await withTaskCancellationHandler {
+            await work.result
+        } onCancel: {
+            work.cancel()
+        }
+        try mine.check()
+        return (try result.get(), visit)
+    }
+
+    private func stopQuestions(_ problem: AskProblem) {
+        visit += 1
+        questions.forEach { $0.stop(problem) }
+    }
+
+    private var isOpen: Bool { phone.state() != .background }
+
+    /// The calendar, reminders and location are only for the app in front.
+    private func mayUse(_ request: DeviceRequest) -> Bool {
+        if request.action.isPlace ? phone.state() == .active : isOpen { return true }
+        let what = request.action.isPlace ? "your location" : request.action.entryKind?.yours ?? "this phone"
+        questions.forEach { $0.refuse.yield(Ask.Need(chatID: request.session.id, what: what)) }
+        return false
     }
 
     func openFromShortcut(_ action: PebblePage.Action) throws {
         guard settings.shortcuts else { throw AskProblem.switchedOff }
+        guard !hasUnsavedAddress else { throw AskProblem.notSaved }
         showsSettings = false
         page.perform(action)
+    }
+
+    /// Goes on with a question in the app, if the person is still logged in as then.
+    func open(_ chat: Chat, from visit: Int) {
+        guard visit == self.visit, !isLeaving else { return }
+        if !hasUnsavedAddress { showsSettings = false }
+        page.perform(.open(chat))
     }
 
     private func show(_ notice: String) {
@@ -125,6 +203,7 @@ final class AppModel {
         switch phase {
         case .background:
             endBackground()
+            guard device.isBusy else { return device.suspend() }
             // Some time to finish a request. iOS says when it is over.
             background = UIApplication.shared.beginBackgroundTask { [weak self] in
                 MainActor.assumeIsolated { self?.leave() }
@@ -166,6 +245,36 @@ struct Allowed: Equatable {
     func tell(_ notice: String) { show?(notice) }
 }
 
-extension UIApplication {
-    fileprivate var isInFront: Bool { applicationState == .active }
+/// One question that is being asked.
+@MainActor private final class Question {
+    let refused: AsyncStream<Ask.Need>
+    let refuse: AsyncStream<Ask.Need>.Continuation
+    var work: Task<Ask.Outcome, any Error>?
+    private var problem: AskProblem?
+
+    init() { (refused, refuse) = AsyncStream.makeStream() }
+
+    func stop(_ problem: AskProblem) {
+        self.problem = self.problem ?? problem
+        work?.cancel()
+    }
+    func check() throws { if let problem { throw problem } }
+}
+
+/// Asks the model for each request of pebble whether the app is in front.
+@MainActor private final class Gate {
+    var asked: ((DeviceRequest) -> Bool)?
+    nonisolated init() {}
+    func opens(_ request: DeviceRequest) -> Bool { asked?(request) == true }
+}
+
+/// What the model has to know about the phone. Tests put their own here.
+@MainActor struct Phone {
+    var state: @MainActor () -> UIApplication.State = { UIApplication.shared.applicationState }
+    var isUnlocked: @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+}
+
+extension DeviceError {
+    static let notInFront = DeviceError(
+        .off, "The pebble app gives this only while it is open in front. Ask the person to open it.")
 }

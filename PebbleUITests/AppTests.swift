@@ -315,7 +315,7 @@ final class AppTests: XCTestCase {
         logIn()
         let web = app.webViews.firstMatch
         for answer in ["Don’t save", "Save"] {
-            web.buttons["App settings"].tap()
+            openSettings()
             show("General")
             XCTAssertEqual(address.value as? String, server.absoluteString + "/")
             XCTAssertFalse(app.buttons["Save"].exists)
@@ -357,9 +357,10 @@ final class AppTests: XCTestCase {
     /// The way of a person: pebble's settings page, and in its list the app's own.
     private func openSettings() {
         let web = app.webViews.firstMatch
-        web.buttons["Settings"].tap()
         // pebble's style adds an arrow, which counts as part of the name.
         let entry = web.buttons.matching(NSPredicate(format: "label BEGINSWITH 'App settings'")).firstMatch
+        // Still open from the last time, pebble's page covers its own button.
+        if !entry.exists { web.buttons["Settings"].tap() }
         XCTAssert(entry.waitForExistence(timeout: 5))
         attach("pebble's settings")
         entry.tap()

@@ -1,7 +1,13 @@
 // Runs in pebble's own page, when a shortcut opens the app. `action`, `id` and
-// `node` come from the app. True once it is done.
-const until = async (test, seconds) => {
-  for (let i = 0; i < seconds * 5; i++) {
+// `node` come from the app. True once it is done. It ends without doing anything
+// after `milliseconds`, or when an action with a higher `number` has come.
+const deadline = Date.now() + milliseconds;
+if (window.pebbleAppAction > number) return false;
+window.pebbleAppAction = number;
+const wanted = () =>
+  window.pebbleAppAction === number && Date.now() < deadline;
+const until = async (test) => {
+  while (wanted()) {
     if (test()) return true;
     await new Promise((done) => setTimeout(done, 200));
   }
@@ -15,7 +21,7 @@ const ready = () => {
     (!login || login.style.display === "none")
   );
 };
-if (!(await until(ready, 60))) return false;
+if (!(await until(ready))) return false;
 if (action === "open") {
   window.TS_SHELL.panes.openPane("interactive", id, { nodeId: node });
   return true;
@@ -27,6 +33,9 @@ const button = () =>
   document.querySelector(
     "#home-coord-composer-mount .composer-voice-btn:not([hidden])",
   );
-if (!(await until(button, 10))) return false;
+const shown = Date.now();
+await until(() => button() || !ready() || Date.now() - shown > 10000);
+// Not after a logout, and not when it has become too late meanwhile.
+if (!wanted() || !ready() || !button()) return false;
 button().click();
 return true;

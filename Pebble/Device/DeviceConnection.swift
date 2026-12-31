@@ -6,8 +6,8 @@ import UIKit
 import os
 
 /// The connection that lets pebble ask this phone for what is switched on.
-/// It is open only while the app runs, something is switched on and the person
-/// is logged in.
+/// It is open only while the app is in front or answers a question of Siri, something
+/// is switched on and the person is logged in.
 @MainActor @Observable
 final class DeviceConnection {
     enum State: Equatable { case off, loggedOut, connecting, connected, notSupported, waiting, held(Hold) }
@@ -79,6 +79,17 @@ final class DeviceConnection {
         stop()
         settingsChanged()
     }
+
+    /// Waits until it is connected, or cannot be for now.
+    func settled(within time: Duration) async {
+        let end = ContinuousClock.now + time
+        while state == .connecting || (state == .off && loop != nil), .now < end, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// Whether a request is running, for example a change that is being saved.
+    var isBusy: Bool { queue?.isRunning == true }
 
     /// iOS is about to stop the app. Closing now tells pebble at once.
     func suspend() {

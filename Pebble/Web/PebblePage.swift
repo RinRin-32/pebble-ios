@@ -50,8 +50,10 @@ final class PebblePage: NSObject {
     @ObservationIgnored private let data: any WebData
     @ObservationIgnored private let limit: Limit
     @ObservationIgnored private let removal: LoginRemoval
-    @ObservationIgnored private var waiting: Action?
+    @ObservationIgnored private(set) var waiting: Action?
     @ObservationIgnored private var waitingSince = ContinuousClock.now
+    /// Tells a script in the page that a newer action has come.
+    @ObservationIgnored private var actionNumber = 0
     @ObservationIgnored private var microphone: NSKeyValueObservation?
     @ObservationIgnored private var downloads: [ObjectIdentifier: URL] = [:]
     private static let downloadFolder = FileManager.default.temporaryDirectory.appending(path: "Downloads")
@@ -119,33 +121,42 @@ final class PebblePage: NSObject {
         // Pressed twice: once is enough.
         guard action != waiting || isStale else { return }
         (waiting, waitingSince) = (action, .now)
+        actionNumber += 1
         popup = nil
         performWaiting()
     }
 
     /// Nobody expects voice mode to start long after it was asked for.
-    private var isStale: Bool { .now - waitingSince > .seconds(90) }
+    private var isStale: Bool { .now - waitingSince > Self.patience }
+    private static let patience = Duration.seconds(90)
 
     private func performWaiting() {
         guard let action = waiting, !isStale, !view.isLoading, address?.contains(view.url) == true else { return }
-        var arguments = ["action": "", "id": "", "node": ""]
+        let number = actionNumber
+        let left = Self.patience - (.now - waitingSince)
+        var arguments: [String: Any] = [
+            "action": "", "id": "", "node": "", "number": number, "milliseconds": left / .milliseconds(1),
+        ]
         switch action {
         case .newChat: arguments["action"] = "new"
         case .voice: arguments["action"] = "voice"
-        case .open(let chat): arguments = ["action": "open", "id": chat.id, "node": chat.node]
+        case .open(let chat):
+            arguments.merge(["action": "open", "id": chat.id, "node": chat.node]) { $1 }
         }
         Task {
+            // A newer one may have come before this begins.
+            guard actionNumber == number, waiting != nil else { return }
             // An error means that the page went away: the next one tries again.
             let done = try? await view.callAsyncJavaScript(
                 Self.actionScript, arguments: arguments, in: nil, contentWorld: .page)
-            if done != nil, waiting == action { waiting = nil }
+            if done != nil, actionNumber == number { waiting = nil }
         }
     }
 
     private static func script(_ name: String) -> String {
         try! String(contentsOf: Bundle.main.url(forResource: name, withExtension: "js")!, encoding: .utf8)
     }
-    private static let actionScript = script("action")
+    static let actionScript = script("action")
 
     private func prepare(_ view: WKWebView) {
         view.navigationDelegate = self
@@ -253,6 +264,8 @@ final class PebblePage: NSObject {
         if address == self.address { lastLogin = login }
         return login
     }
+
+    var hasLogin: Bool { lastLogin != nil }
 
     private func readLogin(for address: ServerAddress) async -> String? {
         guard !isForgetting, !couldNotLogOut else { return nil }

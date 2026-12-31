@@ -80,6 +80,8 @@ struct SettingsView: View {
         }
         .tint(.moss)
         .interactiveDismissDisabled(isChanged)
+        .onChange(of: isChanged, initial: true) { model.hasUnsavedAddress = isChanged }
+        .onDisappear { model.hasUnsavedAddress = false }
     }
 
     private var isChanged: Bool { !address.isEmpty && (try? ServerAddress(address)) != model.settings.address }
@@ -412,7 +414,9 @@ private struct SiriSettings: View {
                     "Let Siri and Shortcuts use pebble", note: "“Ask pebble”, “New chat” and “Voice mode”.",
                     isOn: $settings.shortcuts)
             } footer: {
-                Text("Siri hears the question and the answer. Approvals are only in pebble itself.")
+                Text(
+                    "Siri hears the question and the answer. Approvals are only in pebble itself, and what pebble asks you about follows your setting there."
+                )
             }
             .listRowBackground(Color.card)
         }

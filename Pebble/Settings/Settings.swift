@@ -13,7 +13,13 @@ final class Settings {
         }
     }
     /// Siri, Shortcuts, Spotlight and the Action button.
-    var shortcuts: Bool { didSet { defaults.set(shortcuts, forKey: "shortcuts") } }
+    var shortcuts: Bool {
+        didSet {
+            defaults.set(shortcuts, forKey: "shortcuts")
+            if !shortcuts { shortcutsOff() }
+        }
+    }
+    @ObservationIgnored var shortcutsOff: () -> Void = {}
     @ObservationIgnored var accessReduced: () -> Void = {}
     /// Made on first run. It names this phone to pebble and says nothing else.
     let deviceID: String
