@@ -38,3 +38,6 @@
     front. A change that is being saved is finished. For a question of Siri the app
     connects also from behind, so that pebble can ask, but refuses everything: Siri
     says what pebble needs and offers to open the app.
+11. The share sheet gets the login through the keychain of this device, only while
+    it is switched on. Logging out, another address or the switch removes it. It can
+    only start a new chat, after a tap on "Send".

@@ -43,11 +43,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Format
-        run: xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
-      # Warnings are errors, set in Config/Pebble.xcconfig.
+        run: xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTests PebbleUITests
+      # Warnings are errors, set in Config/Pebble.xcconfig. Signed ad hoc, without an
+      # account: the shared keychain entry needs the entitlements.
       - name: Build
         id: build
-        run: eval xcodebuild "$OPTIONS" CODE_SIGNING_ALLOWED=NO -quiet build-for-testing
+        run: eval xcodebuild "$OPTIONS" -quiet build-for-testing
       - name: Logic tests
         run: >-
           eval xcodebuild "$OPTIONS" -enableCodeCoverage YES -resultBundlePath logic.xcresult

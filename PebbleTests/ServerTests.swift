@@ -142,10 +142,11 @@ import Testing
         settings.access.location = true
         settings.access.exactLocation = true
         settings.shortcuts = true
+        settings.sharing = true
         let again = Settings(defaults: defaults)
         #expect(again.address == settings.address)
         #expect(again.access == settings.access)
-        #expect(again.shortcuts)
+        #expect(again.shortcuts && again.sharing)
         #expect(again.deviceID == settings.deviceID)
     }
 
@@ -154,12 +155,13 @@ import Testing
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = Settings(defaults: defaults)
         settings.use(try ServerAddress("https://one.example.com"))
+        settings.sharing = true
         settings.shortcuts = true
         settings.access = Access(calendar: true, reminders: true, changes: true, calendarIDs: ["a"], listIDs: ["b"])
         settings.use(try ServerAddress("https://one.example.com/"))
         #expect(settings.access.calendar)
         settings.use(try ServerAddress("https://two.example.com"))
-        #expect(!settings.shortcuts)
+        #expect(!settings.shortcuts && !settings.sharing)
         #expect(settings.access == Access())
     }
 }

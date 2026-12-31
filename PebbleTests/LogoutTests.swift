@@ -44,13 +44,13 @@ import WebKit
 }
 
 @MainActor @Suite(.serialized) struct LogoutTests {
-    private let defaults: UserDefaults
-    private let old = try! ServerAddress("http://localhost:1")
+    let defaults: UserDefaults
+    let old = try! ServerAddress("http://localhost:1")
     private let new = try! ServerAddress("http://localhost:2")
     /// Every limit is over at once.
     private let noTime = Limit { _, action in Task { action() } }
     /// No limit is ever over.
-    private let muchTime = Limit { _, _ in }
+    let muchTime = Limit { _, _ in }
 
     init() {
         let name: String
@@ -58,7 +58,7 @@ import WebKit
         defaults.removePersistentDomain(forName: name)
     }
 
-    private func login(_ value: String = "old") -> HTTPCookie {
+    func login(_ value: String = "old") -> HTTPCookie {
         HTTPCookie(properties: [
             .name: ServerAddress.loginName, .value: value, .domain: "localhost", .path: "/",
             .expires: Date.now + 3600,
@@ -71,7 +71,7 @@ import WebKit
         return AppModel(settings: settings, data: data, limit: limit)
     }
 
-    private func removal(_ data: FakeData, _ limit: Limit) -> LoginRemoval {
+    func removal(_ data: FakeData, _ limit: Limit) -> LoginRemoval {
         LoginRemoval(data: data, limit: limit, defaults: defaults)
     }
 

@@ -205,6 +205,44 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(titles?.filter { $0 == title }.count, 2)
     }
 
+    /// A file from the app itself, shared to the app: the share sheet is the same everywhere.
+    func testShareSheet() async throws {
+        app.launchArguments = ["-address", server.absoluteString]
+        app.launch()
+        logIn()
+        try share(expecting: "Open pebble, log in, and switch on “Share sheet” in App settings.")
+        app.buttons["Cancel"].firstMatch.tap()
+
+        openSettings()
+        show("Share sheet")
+        let sharing = app.switches["Let the share sheet send to pebble"]
+        XCTAssertEqual(sharing.value as? String, "0")
+        sharing.flip()
+        XCTAssertEqual(sharing.value as? String, "1")
+        back.tap()
+        app.buttons["Done"].firstMatch.tap()
+        app.webViews.firstMatch.buttons["Close settings"].tap()
+
+        try share(expecting: "export.json")
+        attach("share-sheet")
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssert(app.staticTexts["Sent. The answer is in pebble."].waitForExistence(timeout: 15))
+        let sent = try await post("fake/chats", [:])["chats"] as? [[String: String]]
+        XCTAssertEqual(sent?.count, 1)
+        let body = try XCTUnwrap(sent?.first?["body"])
+        XCTAssert(body.contains("filename=\"export.json\"") && body.contains("\r\n\r\nhello\r\n"), body)
+    }
+
+    private func share(expecting text: String) throws {
+        app.webViews.firstMatch.buttons["Save a file"].tap()
+        let sheet = app.otherElements["ActivityListView"]
+        XCTAssert(sheet.waitForExistence(timeout: 10))
+        let pebble = sheet.cells["pebble"]
+        XCTAssert(pebble.waitForExistence(timeout: 10), sheet.debugDescription)
+        pebble.tap()
+        XCTAssert(app.staticTexts[text].waitForExistence(timeout: 15), app.debugDescription)
+    }
+
     func testLocation() async throws {
         app.resetAuthorizationStatus(for: .location)
         XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 48.8584, longitude: 2.2945))
