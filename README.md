@@ -19,7 +19,7 @@ Xcode 27.3, iOS 17 or newer. For a phone, put your team in `Local.xcconfig`
 (ignored by git):
 
 ```
-DEVELOPMENT_TEAM = XXXXXXXXXX
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
 ```
 
 Then open `Pebble.xcodeproj` and run. New files in the folders are picked up by

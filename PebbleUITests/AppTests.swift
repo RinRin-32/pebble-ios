@@ -67,9 +67,7 @@ final class AppTests: XCTestCase {
         XCTAssert(calendar.waitForExistence(timeout: 5))
         XCTAssertEqual(calendar.value as? String, "0")
         calendar.flip()
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let allow = springboard.alerts.buttons["Allow Full Access"]
-        if allow.waitForExistence(timeout: 10) { allow.tap() }
+        allow("Allow Full Access")
         XCTAssert(app.switches.element(boundBy: 1).waitForExistence(timeout: 10))
         attach("settings")
 
@@ -140,6 +138,41 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(answer["error"] as? String, "no device")
     }
 
+    func testReminders() async throws {
+        app.launchArguments = ["-address", server.absoluteString, "-changes", "YES"]
+        app.launch()
+        logIn()
+        app.webViews.firstMatch.buttons["App settings"].tap()
+        let reminders = app.switches.matching(identifier: "Reminders")
+        XCTAssert(reminders.firstMatch.waitForExistence(timeout: 5))
+        reminders.firstMatch.flip()
+        allow("Allow")
+        // The simulator's own list has the same name as the switch above it.
+        XCTAssert(reminders.element(boundBy: 1).waitForExistence(timeout: 10))
+        reminders.element(boundBy: 1).flip()
+
+        let lists = try await ask("reminder_lists")
+        let list = try XCTUnwrap((data(lists)["lists"] as? [[String: Any]])?.first, "\(lists)")
+        let title = "Pebble test \(UUID().uuidString)"
+        for due in ["2027-03-01", "2027-03-01T10:00:00Z"] {
+            let new = ["list_id": list["id"]!, "title": title, "due": due]
+            var answer = try await ask("reminder_create", new)
+            let item = try XCTUnwrap(data(answer)["item"] as? [String: Any], "\(answer)")
+            // A day stays a day. A moment comes back in the phone's own zone.
+            let sameKind = (item["due"] as? String)?.contains("T") == due.contains("T")
+            XCTAssert(sameKind, "\(item)")
+            var done: [String: Any] = ["id": item["id"]!, "expect": ["title": "Other"], "done": true]
+            answer = try await ask("reminder_complete", done)
+            XCTAssertEqual(code(answer), "stale")
+            done["expect"] = ["title": title]
+            answer = try await ask("reminder_complete", done)
+            XCTAssertEqual((data(answer)["item"] as? [String: Any])?["done"] as? Bool, true, "\(answer)")
+        }
+        let finished = try await ask("reminder_items", ["done": true])
+        let titles = (data(finished)["items"] as? [[String: Any]])?.compactMap { $0["title"] as? String }
+        XCTAssertEqual(titles?.filter { $0 == title }.count, 2)
+    }
+
     /// The login survives a new start of the app, and other sites open outside.
     func testStaysLoggedIn() async throws {
         app.launchArguments = ["-address", server.absoluteString]
@@ -165,6 +198,13 @@ final class AppTests: XCTestCase {
         XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 20))
         web.buttons["Log in"].tap()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 10))
+    }
+
+    private func allow(_ button: String) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = springboard.alerts.buttons[button]
+        XCTAssert(allow.waitForExistence(timeout: 10))
+        allow.tap()
     }
 
     private func goHome() {

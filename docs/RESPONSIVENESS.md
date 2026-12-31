@@ -28,8 +28,9 @@ round trips. The time is lost at the start.
    the start time and 2.4 MB. This is the one that matters, and probably affects
    Safari and the pinned web app too.
 2. **Every file is asked for at every start** (`Cache-Control: no-cache`), which
-   costs a round trip per file. File addresses already carry a version
-   (`?v=…`): with that, `max-age=31536000, immutable` is safe for them.
+   costs a round trip per file. Files named in `index.html` carry a version
+   (`?v=…`), so `max-age=31536000, immutable` is safe for those. Scripts imported
+   by other scripts have none and have to stay as they are, or get one first.
 3. **The session list does not notice a dead connection** (`connectSSE` in
    `console/static/app.js`). Chats close their stream when hidden and open it
    when shown; the list should do the same.

@@ -1,5 +1,5 @@
 // Your own team id goes in Local.xcconfig (ignored by git), one line:
-//   DEVELOPMENT_TEAM = XXXXXXXXXX
+//   DEVELOPMENT_TEAM = YOUR_TEAM_ID
 #include? "../Local.xcconfig"
 
 IPHONEOS_DEPLOYMENT_TARGET = 17.0
