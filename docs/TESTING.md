@@ -44,3 +44,5 @@ The simulator cannot show these. Install the app with your own team in
 7. **Test connection** with Tailscale switched off: the message says so.
 8. **Invitation**: ask pebble to delete an event with other people in it. The app refuses.
 9. **Repeating event**: change one occurrence. The others stay.
+10. **Feels like an app**: tap twice, pinch, tap the message field: nothing zooms. Text in a
+   message can still be selected and copied.
