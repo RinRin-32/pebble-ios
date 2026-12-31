@@ -22,6 +22,7 @@ import sys
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 COOKIE = "turnstone_auth_console"
 PAGE = """<!doctype html><meta charset="utf-8">
@@ -29,7 +30,8 @@ PAGE = """<!doctype html><meta charset="utf-8">
 <title>fake pebble</title>
 <style>body{font:18px system-ui;padding:80px 20px;background:#0e1013;color:#eee}
 a,button,input{display:block;margin:14px 0;font-size:18px;color:#8cf}</style>
-<div class="rail-scroll"></div>
+<link rel="stylesheet" href="/shared/settings.css">
+<button id="settings">Settings</button>
 <h1 id="who"></h1>
 <div id="login-overlay" style="display:none"><button id="login">Log in</button></div>
 <a href="https://example.com/">Other site</a>
@@ -72,11 +74,24 @@ $("zoom").onclick = () => { measure(); say("Zoomed to " + zoom.toFixed(2)); };
 // The same server under another port is another site.
 document.querySelector("iframe").src = `http://localhost:${Number(location.port) + 1}/frame`;
 me();
+</script>
+<script type="module">
+// pebble's own settings page, with one page in it.
+import { SettingsFrame } from "/shared/settings_frame.js";
+const general = { id: "general", label: "General", lead: "", icon: "M4 7h16", render() {} };
+const content = { groups: () => [{ title: "", pages: [general] }], find: (id) => (id === "general" ? general : null) };
+const frame = new SettingsFrame(content, { dock: document.createElement("div"), signOut() {} });
+document.getElementById("settings").onclick = () => frame.open();
 </script>"""
 FRAME = """<p style="color:#eee">Frame</p><script>
 navigator.mediaDevices.getUserMedia({ audio: true }).then(() => "allowed", (e) => e.name)
   .then((t) => (document.querySelector("p").textContent = "Frame microphone: " + t));
 </script>"""
+
+SHARED = {
+    "/shared/settings_frame.js": "text/javascript",
+    "/shared/settings.css": "text/css",
+}
 
 frames: list[dict] = []
 login = str(uuid.uuid4())
@@ -134,6 +149,9 @@ class Handler(BaseHTTPRequestHandler):
             self.answer({"status": "ok", "service": "pebble-console"})
         elif self.path == "/":
             self.answer(PAGE, kind="text/html")
+        elif self.path in SHARED:
+            file = Path(__file__).parent / "pebble" / Path(self.path).name
+            self.answer(file.read_text(), kind=SHARED[self.path])
         elif self.path == "/frame":
             self.answer(FRAME, kind="text/html")
         elif self.path == "/popup":

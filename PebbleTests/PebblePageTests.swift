@@ -6,18 +6,57 @@ import WebKit
 
 /// The app's script and its messages, in a real web view with a page from memory.
 @MainActor @Suite(.serialized) struct PebblePageTests {
-    private static let html = """
-        <body><div class="rail-scroll"></div>
-        <div id="login-overlay" style="display:none"></div></body>
-        """
+    /// With pebble's real settings page, see tools/pebble/README.md.
+    private static let html: String = {
+        let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../tools/pebble")
+        func file(_ name: String) -> String {
+            try! String(contentsOf: folder.appending(path: name).standardized, encoding: .utf8)
+        }
+        return """
+            <!doctype html><meta name="viewport" content="width=device-width">
+            <style>\(file("settings.css"))</style>
+            <body><div id="login-overlay" style="display:none"></div>
+            <script type="module">\(file("settings_frame.js"))
+            const page = (id) => ({ id, label: id, lead: "", icon: "M4 7h16", render() {} });
+            const pages = ["general", "devices"].map(page);
+            const content = {
+              groups: () => [{ title: "", pages }, { title: "Admin", pages: [page("people")] }],
+              find: (id) => pages.find((p) => p.id === id),
+            };
+            window.frame = new SettingsFrame(content, { dock: document.createElement("div"), signOut() {} });
+            </script></body>
+            """
+    }()
 
     private func page(_ html: String = html) async throws -> PebblePage {
         let page = PebblePage()
         let address = try ServerAddress("https://pebble.example.com")
         page.trust(address)
         page.view.loadHTMLString(html, baseURL: address.url)
-        while page.view.isLoading { await Task.yield() }
+        try await loaded(page.view)
         return page
+    }
+
+    /// Until the page itself is there. `isLoading` alone can be over before that.
+    private func loaded(_ view: WKWebView) async throws {
+        let isThere = "location.protocol !== 'about:' && document.readyState === 'complete'"
+        while view.isLoading { await Task.yield() }
+        while try await view.evaluateJavaScript(isThere) as? Bool != true { await Task.yield() }
+    }
+
+    /// The app's script adds the button after the page has loaded.
+    private func pageWithButton(_ html: String = html) async throws -> PebblePage {
+        let page = try await page(html)
+        try await untilButton(page)
+        return page
+    }
+
+    private func untilButton(_ page: PebblePage) async throws {
+        while try await run(page, "document.getElementById('pebble-app-settings')?.id") == nil { await Task.yield() }
+    }
+
+    private func run(_ page: PebblePage, _ script: String) async throws -> String? {
+        try await page.view.evaluateJavaScript(script) as? String
     }
 
     private func click(_ page: PebblePage) async throws {
@@ -25,15 +64,57 @@ import WebKit
     }
 
     @Test(.timeLimit(.minutes(1))) func settingsButtonInPebblesMenu() async throws {
-        let page = try await page()
+        let page = try await pageWithButton()
         var opened = false
         page.openSettings = { opened = true }
         try await click(page)
         while !opened { await Task.yield() }
     }
 
+    /// Whenever the list can be seen, "App settings" is in it, once and with the person's own pages.
+    @Test(.timeLimit(.minutes(1))) func settingsButtonCanBeSeen() async throws {
+        let page = try await pageWithButton()
+        page.view.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        while try await run(page, "String(innerWidth)") != "390" { await Task.yield() }
+        let seen = """
+            (() => {
+              const found = document.querySelectorAll("#pebble-app-settings");
+              const box = found[0]?.parentElement;
+              return [found.length, found[0]?.checkVisibility(), found[0]?.offsetHeight >= 44,
+                box === document.querySelector(".set-box")].join();
+            })()
+            """
+        // The list, a page, the list again.
+        for step in ["frame.open()", "frame.show('', 1)"] {
+            _ = try await run(page, "\(step); ''")
+            #expect(try await run(page, seen) == "1,true,true,true", "\(step)")
+            _ = try await run(page, "frame.show('devices', 2); ''")
+            #expect(try await run(page, seen) == "1,false,false,true", "a page covers the list")
+        }
+    }
+
+    /// On a slow phone pebble's own scripts can come long after the page.
+    @Test(.timeLimit(.minutes(1))) func settingsButtonComesWithALateList() async throws {
+        let late = Self.html.replacing("window.frame = new", with: "window.begin = () => window.frame = new")
+        let page = try await page(late)
+        while page.hasMenu { await Task.yield() }
+        _ = try await run(page, "begin(); ''")
+        try await untilButton(page)
+        while !page.hasMenu { await Task.yield() }
+        _ = try await run(page, "frame.open(); ''")
+        #expect(try await run(page, "String(document.querySelectorAll('.set-box #pebble-app-settings').length)") == "1")
+    }
+
+    /// A pebble whose settings look different: then the app shows its own button.
+    @Test(
+        .timeLimit(.minutes(1)), arguments: ["<div class='rail-scroll'></div>", "<dialog class='settings'></dialog>"])
+    func withoutPebblesSettingsTheAppHasAButton(html: String) async throws {
+        let page = try await page("<body>\(html)</body>")
+        while page.hasMenu { await Task.yield() }
+    }
+
     @Test(.timeLimit(.minutes(1))) func otherSitesCannotUseTheApp() async throws {
-        let page = try await page()
+        let page = try await pageWithButton()
         var opened = 0
         page.openSettings = { opened += 1 }
         page.trust(try ServerAddress("https://other.example.com"))
@@ -67,7 +148,8 @@ import WebKit
         popup.frame = page.view.frame
         popup.loadHTMLString(html, baseURL: URL(string: "https://pebble.example.com"))
         for view in [page.view, popup] {
-            while view.isLoading || view.scrollView.maximumZoomScale != 1 { await Task.yield() }
+            try await loaded(view)
+            while view.scrollView.maximumZoomScale != 1 { await Task.yield() }
             #expect(view.scrollView.minimumZoomScale == 1)
             let styles = try await view.evaluateJavaScript(
                 """
@@ -91,7 +173,7 @@ import WebKit
             <a id="a" target="_blank" href="https://example.com/a"></a>
             <script>window.open("https://example.com/b"); window.open("/popup"); a.click();</script>
             """, baseURL: address.url)
-        while page.view.isLoading { await Task.yield() }
+        try await loaded(page.view)
         // Scripts of the app count as a tap. It comes last, so the others would be there too.
         _ = try await page.view.evaluateJavaScript("window.open('https://example.com/tap'); 1")
         while !opened.contains(where: { $0.path() == "/tap" }) { await Task.yield() }
@@ -117,7 +199,7 @@ import WebKit
         page.trust(try ServerAddress("http://localhost:59999"))
         let preferences = page.view.configuration.preferences
         page.view.loadHTMLString("<p>pebble</p>", baseURL: URL(string: "http://localhost:59999"))
-        while page.view.isLoading { await Task.yield() }
+        try await loaded(page.view)
         _ = try await page.view.evaluateJavaScript("window.open('http://localhost:59999/v1/api/mcp/oauth/start'); 1")
         while !preferences.isFraudulentWebsiteWarningEnabled { await Task.yield() }
         #expect(page.popup != nil)

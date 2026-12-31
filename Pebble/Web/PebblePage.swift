@@ -18,7 +18,7 @@ final class PebblePage: NSObject {
     }
 
     private(set) var problem: ConnectionCheck?
-    /// False while pebble's own menu, where "App settings" is, cannot be used.
+    /// False while pebble's own settings, where "App settings" is, cannot be reached.
     private(set) var hasMenu = true
     /// "light", "dark", or empty to follow iOS.
     private(set) var theme = ""

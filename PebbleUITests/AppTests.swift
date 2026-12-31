@@ -91,7 +91,7 @@ final class AppTests: XCTestCase {
         let web = app.webViews.firstMatch
 
         // Calendar: off, then on with one calendar, first for reading only.
-        web.buttons["App settings"].tap()
+        openSettings()
         show("Calendar and reminders")
         let calendar = app.switches["Let pebble see your calendar"]
         XCTAssert(calendar.waitForExistence(timeout: 5))
@@ -163,7 +163,7 @@ final class AppTests: XCTestCase {
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
         answer = try await ask("calendar_list")
         XCTAssertEqual(answer["ok"] as? Bool, true)
-        web.buttons["App settings"].tap()
+        openSettings()
         try logOut()
         answer = try await ask("calendar_list")
         XCTAssertEqual(answer["error"] as? String, "no device")
@@ -173,7 +173,7 @@ final class AppTests: XCTestCase {
         app.launchArguments = ["-address", server.absoluteString, "-changes", "YES"]
         app.launch()
         logIn()
-        app.webViews.firstMatch.buttons["App settings"].tap()
+        openSettings()
         show("Calendar and reminders")
         let reminders = app.switches["Let pebble see your reminders"]
         XCTAssert(reminders.waitForExistence(timeout: 5))
@@ -211,7 +211,7 @@ final class AppTests: XCTestCase {
         app.launchArguments = ["-address", server.absoluteString]
         app.launch()
         logIn()
-        app.webViews.firstMatch.buttons["App settings"].tap()
+        openSettings()
         show("Location")
         let location = app.switches["Let pebble use your location"]
         XCTAssert(location.waitForExistence(timeout: 5))
@@ -260,7 +260,7 @@ final class AppTests: XCTestCase {
         app.launch()
         let web = app.webViews.firstMatch
         logIn()
-        web.buttons["App settings"].tap()
+        openSettings()
         try logOut()
         app.terminate()
         app.launch()
@@ -313,6 +313,17 @@ final class AppTests: XCTestCase {
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 10))
     }
 
+    /// The way of a person: pebble's settings page, and in its list the app's own.
+    private func openSettings() {
+        let web = app.webViews.firstMatch
+        web.buttons["Settings"].tap()
+        // pebble's style adds an arrow, which counts as part of the name.
+        let entry = web.buttons.matching(NSPredicate(format: "label BEGINSWITH 'App settings'")).firstMatch
+        XCTAssert(entry.waitForExistence(timeout: 5))
+        attach("pebble's settings")
+        entry.tap()
+    }
+
     /// The button of iOS that leads back to the list of the settings.
     private var back: XCUIElement { app.navigationBars.buttons["Settings"] }
 
@@ -339,7 +350,8 @@ final class AppTests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         // iOS 27 has each button twice, one inside the other.
         let allow = springboard.alerts.buttons[button].firstMatch
-        XCTAssert(allow.waitForExistence(timeout: 10))
+        // On a busy Mac iOS took 12 seconds to ask.
+        XCTAssert(allow.waitForExistence(timeout: 30))
         allow.tap()
     }
 
