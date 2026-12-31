@@ -15,6 +15,15 @@ extension DeviceStatus {
     }
 }
 
+extension DeviceError {
+    static func off(_ name: String) -> DeviceError {
+        DeviceError(.off, "\(name) access is switched off in the pebble app.")
+    }
+    static func noPermission(_ name: String) -> DeviceError {
+        DeviceError(.permission, "iOS does not let the pebble app use \(name).")
+    }
+}
+
 /// Why the connection is closed until the person does something.
 enum Hold: Equatable {
     case replaced, disconnected, tooMany

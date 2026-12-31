@@ -6,7 +6,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/RinRin-32/pebble-macos.git",
       "state" : {
-        "revision" : "de3bb18d45d2e938c09348401c6bca3f321e09c6"
+        "revision" : "35fd481da333c704b867a390291f79352ac3484f"
       }
     }
   ],

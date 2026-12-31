@@ -21,6 +21,11 @@ struct Event: Equatable, Sendable {
     var hasOthers = false
 }
 
+enum AlertChange: Equatable, Sendable {
+    case keep, remove
+    case minutesBefore(Int)
+}
+
 struct Reminder: Equatable, Sendable {
     var id = ""
     var listID: String
@@ -32,14 +37,16 @@ struct Reminder: Equatable, Sendable {
 
 /// The entries on the phone. `EntryService` holds the rules; this only does.
 /// An `update` or `delete` finds the entry again, calls `check` with what is
-/// there now, and changes it only if that does not throw.
+/// there now, and changes it only if that does not throw. What saving throws is
+/// a `DeviceError` only when surely nothing was saved.
 protocol EntryStore: Sendable {
     func hasAccess(_ kind: EntryKind) async -> Bool
     func lists(_ kind: EntryKind) async -> [EntryList]
 
     func events(from: When, to: When, calendars: Set<String>) async throws -> [Event]
     func create(_ event: Event, alertMinutes: Int?) async throws -> Event
-    func updateEvent(_ id: String, _ check: @Sendable (Event) throws -> Event) async throws -> Event
+    func updateEvent(_ id: String, alert: AlertChange, _ check: @Sendable (Event) throws -> Event) async throws
+        -> Event
     func deleteEvent(_ id: String, _ check: @Sendable (Event) throws -> Void) async throws
 
     func reminders(lists: Set<String>, done: Bool) async throws -> [Reminder]
@@ -49,5 +56,7 @@ protocol EntryStore: Sendable {
 
 extension DeviceError {
     static let gone = DeviceError(.stale, "This entry is no longer there. Look again.")
+    /// The one code that says "maybe": pebble reads all others as "not done".
+    static let maybeSaved = DeviceError(.timeout, "This may have been saved. Look before you try again.")
     static let changed = DeviceError(.stale, "This entry changed since it was approved. Look again.")
 }

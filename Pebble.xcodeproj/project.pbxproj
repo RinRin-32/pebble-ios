@@ -400,7 +400,7 @@
 			repositoryURL = "https://github.com/RinRin-32/pebble-macos.git";
 			requirement = {
 				kind = revision;
-				revision = de3bb18d45d2e938c09348401c6bca3f321e09c6;
+				revision = 35fd481da333c704b867a390291f79352ac3484f;
 			};
 		};
 		B40D81D985945B7BB3254488 /* PebbleProtocol */ = {

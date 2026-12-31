@@ -48,22 +48,23 @@ actor EventKitStore: EntryStore {
         let new = EKEvent(eventStore: store)
         new.calendar = calendar
         new.set(event, over: nil)
-        if let alertMinutes { new.addAlarm(EKAlarm(relativeOffset: TimeInterval(-60 * alertMinutes))) }
+        if let alertMinutes { new.set(.minutesBefore(alertMinutes)) }
         try Task.checkCancellation()
-        try store.save(new, span: .thisEvent)
+        try orReset { try store.save(new, span: .thisEvent) }
         return Event(new)
     }
 
-    func updateEvent(_ id: String, _ check: @Sendable (Event) throws -> Event) throws -> Event {
+    func updateEvent(_ id: String, alert: AlertChange, _ check: @Sendable (Event) throws -> Event) throws -> Event {
         let event = try find(id)
         let old = Event(event)
         do {
             event.set(try check(old), over: old)
+            event.set(alert)
             try Task.checkCancellation()
             try store.save(event, span: .thisEvent)
         } catch {
             event.rollback()
-            throw error
+            throw Self.refusal(error)
         }
         return Event(event)
     }
@@ -72,7 +73,29 @@ actor EventKitStore: EntryStore {
         let event = try find(id)
         try check(Event(event))
         try Task.checkCancellation()
-        try store.remove(event, span: .thisEvent)
+        try orReset { try store.remove(event, span: .thisEvent) }
+    }
+
+    /// What could not be saved must not come along with the next change.
+    private func orReset(_ change: () throws -> Void) throws {
+        do { try change() } catch {
+            store.reset()
+            throw Self.refusal(error)
+        }
+    }
+
+    /// Only for what iOS refuses before it saves anything. The rest stays
+    /// as it is, and counts as "may have been saved".
+    private static func refusal(_ error: any Error) -> any Error {
+        let refusals: [EKError.Code] = [
+            .eventNotMutable, .noCalendar, .noStartDate, .noEndDate, .datesInverted, .calendarReadOnly,
+            .calendarIsImmutable, .durationGreaterThanRecurrence, .alarmGreaterThanRecurrence,
+            .startDateTooFarInFuture, .startDateCollidesWithOtherOccurrence, .objectBelongsToDifferentStore,
+            .invalidSpan, .calendarDoesNotAllowEvents, .calendarDoesNotAllowReminders,
+            .recurringReminderRequiresDueDate, .eventStoreNotAuthorized,
+        ]
+        guard let code = (error as? EKError)?.code, refusals.contains(code) else { return error }
+        return DeviceError(.failed, "iOS refused this, nothing was saved.")
     }
 
     /// Every occurrence of a repeating event has the same identifier, so ours
@@ -86,7 +109,8 @@ actor EventKitStore: EntryStore {
         let match = store.events(matching: near).first {
             $0.eventIdentifier == identifier && $0.startDate.timeIntervalSince(start).magnitude < 1
         }
-        guard let match else { throw DeviceError.gone }
+        // Somebody may have been invited a moment ago.
+        guard let match, match.refresh() else { throw DeviceError.gone }
         return match
     }
 
@@ -102,7 +126,8 @@ actor EventKitStore: EntryStore {
         return await withCheckedContinuation { continuation in
             store.fetchReminders(matching: predicate) { found in
                 // Last finished first, or first due first.
-                let sorted = (found ?? []).sorted {
+                // One that was deleted meanwhile has no list any more.
+                let sorted = (found ?? []).filter { $0.calendar != nil }.sorted {
                     done
                         ? ($0.completionDate ?? .distantPast) > ($1.completionDate ?? .distantPast)
                         : ($0.dueDateComponents?.date ?? .distantFuture)
@@ -129,19 +154,21 @@ actor EventKitStore: EntryStore {
         case nil: break
         }
         try Task.checkCancellation()
-        try store.save(new, commit: true)
+        try orReset { try store.save(new, commit: true) }
         return Reminder(new)
     }
 
     func updateReminder(_ id: String, _ check: @Sendable (Reminder) throws -> Reminder) throws -> Reminder {
-        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder else { throw DeviceError.gone }
+        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder, reminder.calendar != nil else {
+            throw DeviceError.gone
+        }
         do {
             reminder.isCompleted = try check(Reminder(reminder)).done
             try Task.checkCancellation()
             try store.save(reminder, commit: true)
         } catch {
             reminder.rollback()
-            throw error
+            throw Self.refusal(error)
         }
         return Reminder(reminder)
     }
@@ -187,6 +214,14 @@ extension Event {
 }
 
 extension EKEvent {
+    fileprivate func set(_ alert: AlertChange) {
+        switch alert {
+        case .keep: break
+        case .remove: alarms = nil
+        case .minutesBefore(let minutes): alarms = [EKAlarm(relativeOffset: TimeInterval(-60 * minutes))]
+        }
+    }
+
     /// Sets only what differs from `old`: the rest may hold more than we read.
     fileprivate func set(_ new: Event, over old: Event?) {
         if new.title != old?.title { title = new.title }

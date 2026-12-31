@@ -52,12 +52,15 @@ import Testing
     private let answers: AsyncStream<String>
     private let queue: RequestQueue
 
-    /// Requests with the action `calendarEvents` work until they are cancelled.
+    /// These work until they are cancelled: `calendarEvents`, `calendarCreate`, which has saved by
+    /// then, `calendarDelete`, which has not, and `calendarUpdate`, which does not know.
     init() {
         let (stream, continuation) = AsyncStream.makeStream(of: String.self)
         answers = stream
         queue = RequestQueue { request in
-            if request.action == .calendarEvents { try? await Task.sleep(for: .seconds(3600)) }
+            if request.action != .calendarList { try? await Task.sleep(for: .seconds(3600)) }
+            if request.action == .calendarDelete { return .failure(DeviceError(.failed, "Cancelled")) }
+            if request.action == .calendarUpdate { return .failure(.maybeSaved) }
             return .success(.string(request.id))
         } reply: { request, result in
             if case .failure(let error) = result {
@@ -69,9 +72,13 @@ import Testing
     }
 
     private func add(_ id: String, stuck: Bool = false, timeout: Duration = .seconds(3600)) {
+        add(id, stuck ? .calendarEvents : .calendarList, timeout: timeout)
+    }
+
+    private func add(_ id: String, _ action: Action, timeout: Duration = .seconds(3600)) {
         queue.add(
             DeviceRequest(
-                id: id, session: ChatSession(id: "c", title: ""), action: stuck ? .calendarEvents : .calendarList,
+                id: id, session: ChatSession(id: "c", title: ""), action: action,
                 deadline: .now + timeout))
     }
 
@@ -98,6 +105,18 @@ import Testing
         add("next")
         queue.refuseRunning()
         #expect(await first(2) == ["running off", "next"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSavedChangeIsNotReportedAsStopped() async {
+        for (id, action) in [("saved", Action.calendarCreate), ("not", .calendarDelete), ("maybe", .calendarUpdate)] {
+            add(id, action)
+        }
+        var found: [String] = []
+        for _ in 0..<3 {
+            queue.refuseRunning()
+            found += await first(1)
+        }
+        #expect(found == ["saved", "not off", "maybe timeout"])
     }
 
     /// "next" can only run once "running" has ended, so nothing else can follow.
