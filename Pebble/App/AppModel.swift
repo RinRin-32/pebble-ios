@@ -4,6 +4,10 @@ import SwiftUI
 
 @MainActor @Observable
 final class AppModel {
+    /// The one of the app. Made at the first use, never in the `init` of the
+    /// app: a web view made before `UIApplication` crashes at the first touch.
+    static let main = AppModel()
+
     let settings: Settings
     let page: PebblePage
     let store = EventKitStore()
@@ -85,6 +89,22 @@ final class AppModel {
         guard await page.forget() else { return }
         page.reload()
         device.restart()
+    }
+
+    /// Asks pebble in a new chat, for Siri and shortcuts.
+    func ask(_ question: String) async throws -> Ask.Outcome {
+        guard settings.shortcuts else { throw AskProblem.switchedOff }
+        guard let address = settings.address else { throw AskProblem.noAddress }
+        // Siri may have started the app just now, with a logout still to finish.
+        await starting?.value
+        guard let cookie = await page.login(for: address) else { throw AskProblem.loggedOut }
+        return try await Ask(api: PebbleAPI(address: address, cookie: cookie)).run(question)
+    }
+
+    func openFromShortcut(_ action: PebblePage.Action) throws {
+        guard settings.shortcuts else { throw AskProblem.switchedOff }
+        showsSettings = false
+        page.perform(action)
     }
 
     private func show(_ notice: String) {

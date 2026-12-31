@@ -25,7 +25,8 @@ xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
 | 5 logs | `logsHoldNoContent` |
 | 6 other people, one occurrence | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `eventsWithOthersSaySo`, `anInvitationFromAMomentAgoCounts`, `onlyTheOneOccurrence` |
 | 7 location | `locationIsOffAtFirst`, `onlyTheAreaUnlessExact`, `notInTheBackground`, `leftMeanwhile`, `theTownIsFoundByTheArea`, `aSlowNameDoesNotHoldThePosition`, `everyUseIsShown`, `placesAreNearAndSorted`, `testLocation` |
-| 8 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `aSavedChangeIsNotReportedAsStopped`, `whatMayBeSavedIsNeverNotDone`, `aSavedChangeIsAnsweredHoweverLong`, `aFailedChangeLeavesNothingBehind`, `aListMayGoAwayAtAnyMoment`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar` |
+| 8 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `aSavedChangeIsNotReportedAsStopped`, `whatMayBeSavedIsNeverNotDone`, `aSavedChangeIsAnsweredHoweverLong`, `aFailedChangeLeavesNothingBehind`, `aListMayGoAwayAtAnyMoment`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `aQuestionNeverUsesAnOldLogin`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar` |
+| 9 Siri and shortcuts | `approvalsAreLeftToTheApp`, `onlyKnownCalls`, `askingNeedsAnUnlockedPhone`, `shortcutsNeedTheirSwitchAndALogin` |
 
 ## By hand, on an iPhone
 
@@ -49,5 +50,10 @@ The simulator cannot show these. Install the app with your own team in
 10. **Places**: with Location on, ask for a café nearby. A note at the bottom says that
     pebble searched. The automatic tests do not ask Apple Maps, because that needs the
     network. A link to `maps.apple.com` in the answer opens Maps with the way there.
-11. **Feels like an app**: tap twice, pinch, tap the message field: nothing zooms. Text in a
+11. **Siri**: switch on "Let Siri and Shortcuts use pebble", say "Ask pebble" and a short question: the
+    answer is spoken. Ask something long, or something that needs an approval: pebble
+    opens with that chat. With the phone locked it wants to be unlocked first.
+12. **Action button, Spotlight, Shortcuts**: "New chat" and "Voice mode", with the app
+    closed and with it open.
+13. **Feels like an app**: tap twice, pinch, tap the message field: nothing zooms. Text in a
     message can still be selected and copied.

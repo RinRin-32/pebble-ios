@@ -236,6 +236,19 @@ import WebKit
         #expect(!removal(data, muchTime).isPending)
     }
 
+    /// Siri can start the app, before an old login is gone.
+    @Test(.timeLimit(.minutes(1))) func aQuestionNeverUsesAnOldLogin() async {
+        let data = FakeData([login()])
+        #expect(await removal(data, muchTime).begin(old))
+        data.cookies = [login()]
+        let settings = Settings(defaults: defaults)
+        settings.use(old)
+        settings.shortcuts = true
+        let model = AppModel(settings: settings, data: data, limit: muchTime)
+        await #expect(throws: AskProblem.loggedOut) { try await model.ask("Hello") }
+        #expect(data.cookies.isEmpty)
+    }
+
     /// The page may have renewed the login while it ended.
     @Test(.timeLimit(.minutes(1))) func theLoginIsRemovedAgainAfterThePageEnded() async throws {
         let data = FakeData([login()])

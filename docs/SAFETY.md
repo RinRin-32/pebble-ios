@@ -30,3 +30,5 @@
    microphone, and removes the login once more. If iOS does not answer, the app
    says that it could not log out and uses the login no longer. At the next start
    an old login is removed before anything else.
+9. Siri and shortcuts are off until switched on. They ask only with the phone
+   unlocked, and never answer an approval: a chat that needs one opens in the app.

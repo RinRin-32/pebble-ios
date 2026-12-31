@@ -6,6 +6,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case general = "General"
     case entries = "Calendar and reminders"
     case location = "Location"
+    case siri = "Siri and Shortcuts"
 
     var id: Self { self }
     var symbol: String {
@@ -13,6 +14,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "slider.horizontal.3"
         case .entries: "calendar"
         case .location: "location"
+        case .siri: "mic"
         }
     }
 }
@@ -49,6 +51,7 @@ struct SettingsView: View {
                 case .general: GeneralSettings(model: model, close: { dismiss() })
                 case .entries: EntrySettings(model: model)
                 case .location: LocationSettings(model: model)
+                case .siri: SiriSettings(settings: model.settings)
                 }
             }
         }
@@ -61,6 +64,7 @@ struct SettingsView: View {
         case .general: ""
         case .entries: access.calendar || access.reminders ? "On" : "Off"
         case .location: access.location ? "On" : "Off"
+        case .siri: model.settings.shortcuts ? "On" : "Off"
         }
     }
 
@@ -70,6 +74,7 @@ struct SettingsView: View {
         case .general: if case .held = model.device.state { true } else { false }
         case .entries: EntryKind.allCases.contains { access.isOn($0) && !model.allowed.entries.contains($0) }
         case .location: access.location && !model.allowed.location
+        case .siri: false
         }
     }
 }
@@ -367,6 +372,24 @@ private struct LocationSettings: View {
                 model.permissionsChanged()
             }
         }
+    }
+}
+
+private struct SiriSettings: View {
+    @Bindable var settings: Settings
+
+    var body: some View {
+        Form {
+            Section {
+                SettingsSwitch(
+                    "Let Siri and Shortcuts use pebble", note: "“Ask pebble”, “New chat” and “Voice mode”.",
+                    isOn: $settings.shortcuts)
+            } footer: {
+                Text("Siri hears the question and the answer. Approvals are only in pebble itself.")
+            }
+            .listRowBackground(Color.card)
+        }
+        .settingsLook("Siri and Shortcuts", note: "Also in Spotlight and for the Action button.")
     }
 }
 

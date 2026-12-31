@@ -17,6 +17,9 @@ final class PebblePage: NSObject {
         var id: URL { url }
     }
 
+    /// What a shortcut wants from pebble's page.
+    enum Action: Equatable { case newChat, voice, open(Chat) }
+
     private(set) var problem: ConnectionCheck?
     /// False while pebble's own settings, where "App settings" is, cannot be reached.
     private(set) var hasMenu = true
@@ -47,6 +50,8 @@ final class PebblePage: NSObject {
     @ObservationIgnored private let data: any WebData
     @ObservationIgnored private let limit: Limit
     @ObservationIgnored private let removal: LoginRemoval
+    @ObservationIgnored private var waiting: Action?
+    @ObservationIgnored private var waitingSince = ContinuousClock.now
     @ObservationIgnored private var microphone: NSKeyValueObservation?
     @ObservationIgnored private var downloads: [ObjectIdentifier: URL] = [:]
     private static let downloadFolder = FileManager.default.temporaryDirectory.appending(path: "Downloads")
@@ -77,10 +82,8 @@ final class PebblePage: NSObject {
         // Voice mode speaks some time after the tap that started it.
         config.mediaTypesRequiringUserActionForPlayback = []
         for name in ["page", "feel"] {
-            let source = try! String(
-                contentsOf: Bundle.main.url(forResource: name, withExtension: "js")!, encoding: .utf8)
             config.userContentController.addUserScript(
-                WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
+                WKUserScript(source: script(name), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
         }
         return WKWebView(frame: .zero, configuration: config)
     }
@@ -110,6 +113,39 @@ final class PebblePage: NSObject {
         use(view)
         UIApplication.shared.isIdleTimerDisabled = false
     }
+
+    /// Does it now, or as soon as the page is there and the person is logged in.
+    func perform(_ action: Action) {
+        // Pressed twice: once is enough.
+        guard action != waiting || isStale else { return }
+        (waiting, waitingSince) = (action, .now)
+        popup = nil
+        performWaiting()
+    }
+
+    /// Nobody expects voice mode to start long after it was asked for.
+    private var isStale: Bool { .now - waitingSince > .seconds(90) }
+
+    private func performWaiting() {
+        guard let action = waiting, !isStale, !view.isLoading, address?.contains(view.url) == true else { return }
+        var arguments = ["action": "", "id": "", "node": ""]
+        switch action {
+        case .newChat: arguments["action"] = "new"
+        case .voice: arguments["action"] = "voice"
+        case .open(let chat): arguments = ["action": "open", "id": chat.id, "node": chat.node]
+        }
+        Task {
+            // An error means that the page went away: the next one tries again.
+            let done = try? await view.callAsyncJavaScript(
+                Self.actionScript, arguments: arguments, in: nil, contentWorld: .page)
+            if done != nil, waiting == action { waiting = nil }
+        }
+    }
+
+    private static func script(_ name: String) -> String {
+        try! String(contentsOf: Bundle.main.url(forResource: name, withExtension: "js")!, encoding: .utf8)
+    }
+    private static let actionScript = script("action")
 
     private func prepare(_ view: WKWebView) {
         view.navigationDelegate = self
@@ -162,6 +198,7 @@ final class PebblePage: NSObject {
     func forget() async -> Bool {
         guard let address else { return true }
         isForgetting = true
+        waiting = nil
         defer { isForgetting = false }
         couldNotLogOut = await !removal.begin(address)
         // Also without an answer: the old chat and its microphone end.
@@ -304,6 +341,7 @@ extension PebblePage: WKNavigationDelegate {
         guard webView === view else { return }
         // Another site during a login: only the app's own button leads back.
         if address?.contains(webView.url) != true { hasMenu = false }
+        performWaiting()
     }
 
     func webView(
