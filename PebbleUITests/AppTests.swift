@@ -302,6 +302,47 @@ final class AppTests: XCTestCase {
         XCTAssert(app.menuItems["Copy"].waitForExistence(timeout: 5) || app.buttons["Copy"].exists)
     }
 
+    /// The fake pebble under its other port. A typed address is never lost without a word.
+    func testANewAddress() {
+        let new = "http://localhost:8766/"
+        app.launchArguments = ["-address", "", "-location", "YES"]
+        app.launch()
+        let address = app.textFields["address"]
+        XCTAssert(address.waitForExistence(timeout: 10))
+        address.tap()
+        address.typeText(server.absoluteString)
+        app.buttons["Open"].tap()
+        logIn()
+        let web = app.webViews.firstMatch
+        for answer in ["Don’t save", "Save"] {
+            web.buttons["App settings"].tap()
+            show("General")
+            XCTAssertEqual(address.value as? String, server.absoluteString + "/")
+            XCTAssertFalse(app.buttons["Save"].exists)
+            address.clear()
+            address.typeText(new)
+            XCTAssert(app.buttons["Save"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Reload pebble"].isEnabled)
+            app.navigationBars["General"].swipeDown(velocity: .fast)
+            show("Location")
+            XCTAssertEqual(app.switches["Let pebble use your location"].value as? String, "1")
+            show("General")
+            XCTAssertEqual(address.value as? String, new, "kept")
+            back.tap()
+            app.buttons["Done"].tap()
+            XCTAssert(app.staticTexts["Save the new address?"].waitForExistence(timeout: 5))
+            attach("save")
+            app.buttons[answer].firstMatch.tap()
+            XCTAssert(app.buttons["Done"].waitForNonExistence(timeout: 30))
+        }
+        XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 30))
+        app.buttons.matching(identifier: "App settings").firstMatch.tap()
+        show("General")
+        XCTAssertEqual(address.value as? String, new)
+        show("Location")
+        XCTAssertEqual(app.switches["Let pebble use your location"].value as? String, "0", "off for another pebble")
+    }
+
     // MARK: Helpers
 
     private var result: XCUIElement { app.staticTexts["result"] }

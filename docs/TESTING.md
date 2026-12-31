@@ -18,7 +18,7 @@ xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
 
 | Rule in SAFETY.md | Tests |
 |---|---|
-| 1 off until switched on, only picked lists | `everythingIsOffAtFirst`, `theSettingsHearOfAnAnswer`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `nothingPickedIsNotAll`, `anUnknownCalendarIsNotAll`, `aLongTextHidesNothing`, `startsClosedAndRemembers`, `anotherServerStartsClosed`, `testCalendar` |
+| 1 off until switched on, only picked lists | `everythingIsOffAtFirst`, `theSettingsHearOfAnAnswer`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `nothingPickedIsNotAll`, `anUnknownCalendarIsNotAll`, `aLongTextHidesNothing`, `startsClosedAndRemembers`, `anotherServerStartsClosed`, `testANewAddress`, `testCalendar` |
 | 2 approved entry, reading only | `changesOnlyWhatWasApproved`, `readingOnlyRefusesEveryChange`, `refusesWhatIsNotOurs`, `notesAndLocationAreCompared`, `aShortenedTextSaysSo`, `theDayOfAReminderIsCompared`, `unknownParamsAreRefused`, `allDayAloneIsNotIgnored`, `alertsOnUpdate`, `theOccurrenceIsFoundByItsStart` |
 | 3 calendar text is data | pebble's side; the app passes it on and does not act on it |
 | 4 login and features for one address | `refuses`, `knowsItsOrigin`, `onlyItsOwnLoginCookie`, `requestsAreNotRedirected`, `otherSitesCannotUseTheApp`, `pagesCannotSeeTheAppsMessages`, `aNewAddressDoesNotGetTheOldLogin`, `windowsNeedATap`, `testFirstRunAndThePage` (microphone in a frame of another site) |
@@ -42,7 +42,7 @@ The simulator cannot show these. Install the app with your own team in
    speaks again.
 5. **Photos and files**: attach one from the library, one from the camera, a PDF.
 6. **Coming back** after 10 minutes in another app, and after changing from Wi-Fi to
-   mobile data: the chat goes on, and "Connection for chats" says Connected.
+   mobile data: the chat goes on, and "Connection" in the settings says Connected.
 7. **Test connection** with Tailscale switched off: the message says so.
 8. **Invitation**: ask pebble to delete an event with other people in it. The app refuses.
 9. **Repeating event**: in a test calendar, change one occurrence of a real one and
