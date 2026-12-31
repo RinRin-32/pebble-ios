@@ -43,7 +43,8 @@ a,button,input{display:block;margin:14px 0;font-size:18px;color:#8cf}</style>
 <input type="file" aria-label="Upload">
 <input id="note" aria-label="Note" style="font-size:12px">
 <p>Words to copy</p>
-<img id="picture" alt="Picture" width="60" height="60" style="display:block">
+<!-- Without this a long press on the picture selects the words next to it. -->
+<div style="-webkit-user-select:none"><img id="picture" alt="Picture" width="240" height="120" style="display:block"></div>
 <button id="zoom">Zoom</button>
 <p id="out" role="status"></p>
 <iframe allow="microphone" style="width:100%;height:60px;border:0"></iframe>
@@ -67,10 +68,10 @@ $("mic").onclick = () => navigator.mediaDevices.getUserMedia({ audio: true })
 const canvas = Object.assign(document.createElement("canvas"), { width: 60, height: 60 });
 canvas.getContext("2d").fillRect(0, 0, 60, 60);
 $("picture").src = canvas.toDataURL();
-let zoom = 1;  // the largest so far
+let zoom = 1, asked = 0;  // the largest so far, and how often it was asked for
 const measure = () => (zoom = Math.max(zoom, visualViewport.scale));
 visualViewport.onresize = visualViewport.onscroll = measure;
-$("zoom").onclick = () => { measure(); say("Zoomed to " + zoom.toFixed(2)); };
+$("zoom").onclick = () => { measure(); say(`Zoom ${++asked}: ${zoom.toFixed(2)}`); };
 // The same server under another port is another site.
 document.querySelector("iframe").src = `http://localhost:${Number(location.port) + 1}/frame`;
 me();

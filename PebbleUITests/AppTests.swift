@@ -279,11 +279,21 @@ final class AppTests: XCTestCase {
         app.launch()
         let web = app.webViews.firstMatch
         XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 20))
+        var last = ""
+        /// iOS sometimes ignores a touch right after another gesture, so there is a second try.
+        func twice(_ attempt: () -> Bool) -> Bool { attempt() || attempt() }
         func expectNoZoom(_ after: String) {
-            web.buttons["Zoom"].tap()
-            let said = web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Zoomed to'")).firstMatch
-            XCTAssert(said.waitForExistence(timeout: 5))
-            XCTAssertEqual(said.label, "Zoomed to 1.00", after)
+            // Each answer has another number, so an old one does not count.
+            let said = web.staticTexts.matching(
+                NSPredicate(format: "label MATCHES 'Zoom [0-9]+: .*' AND label != %@", last)
+            ).firstMatch
+            let isNew = twice {
+                web.buttons["Zoom"].tap()
+                return said.waitForExistence(timeout: 5)
+            }
+            XCTAssert(isNew, after)
+            last = said.label
+            XCTAssert(last.hasSuffix(": 1.00"), "\(after): \(last)")
         }
         // iOS enlarges a page when a field with small text gets the focus.
         web.textFields["Note"].tap()
@@ -292,14 +302,18 @@ final class AppTests: XCTestCase {
         expectNoZoom("typing")
         web.staticTexts["Words to copy"].doubleTap()
         expectNoZoom("double tap")
-        web.pinch(withScale: 2, velocity: 2)
+        // Not in the middle of the page: there it opened the menu for choosing a file.
+        web.images["Picture"].pinch(withScale: 2, velocity: 2)
         expectNoZoom("pinch")
         web.links["Other site"].press(forDuration: 1.5)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copy'")).count, 0, "link")
         web.images["Picture"].press(forDuration: 1.5)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copy'")).count, 0, "picture")
-        web.staticTexts["Words to copy"].press(forDuration: 1.5)
-        XCTAssert(app.menuItems["Copy"].waitForExistence(timeout: 5) || app.buttons["Copy"].exists)
+        let hasMenu = twice {
+            web.staticTexts["Words to copy"].press(forDuration: 1.5)
+            return app.menuItems["Copy"].waitForExistence(timeout: 10) || app.buttons["Copy"].exists
+        }
+        XCTAssert(hasMenu)
     }
 
     /// The fake pebble under its other port. A typed address is never lost without a word.
