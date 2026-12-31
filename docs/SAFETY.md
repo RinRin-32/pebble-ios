@@ -9,13 +9,17 @@
 3. Calendar text is written by others too. It is data for the model, never instructions.
 4. The app sends its login only to the configured address, `https` only
    (except `localhost`). Native features are offered to that origin only, and
-   never to a frame or a page of another site.
+   never to a frame or a page of another site. iOS checks pages for fraud only
+   while signing in on another site. pebble's own pages, and frames of other sites
+   in them, are not checked: the page would stand still until the check answers.
 5. Logs hold actions, not titles, notes or tokens.
 6. Events with other people in them are never changed or deleted: those people
    would get mail. Of a repeating event only the one occurrence is changed.
    An event without guests in a calendar shared with others, such as a family
    calendar, can be changed, always after asking. The others see it.
-7. Switching something off, or fewer calendars, stops a request that is running.
+7. The location is off until switched on, used only while the app is in front,
+   and only the area is given unless "Exact position" is on. The app shows every use.
+8. Switching something off, or fewer calendars, stops a request that is running.
    A change that may be saved is never reported as not done, also when iOS does
    not say.
    Logging out closes the connection, removes the login, ends the page and its

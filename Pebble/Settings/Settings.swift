@@ -25,7 +25,9 @@ final class Settings {
             reminders: defaults.bool(forKey: "reminders"),
             changes: defaults.bool(forKey: "changes"),
             calendarIDs: Set(defaults.stringArray(forKey: "calendarIDs") ?? []),
-            listIDs: Set(defaults.stringArray(forKey: "listIDs") ?? []))
+            listIDs: Set(defaults.stringArray(forKey: "listIDs") ?? []),
+            location: defaults.bool(forKey: "location"),
+            exactLocation: defaults.bool(forKey: "exactLocation"))
         if let id = defaults.string(forKey: "deviceID") {
             deviceID = id
         } else {
@@ -48,5 +50,7 @@ final class Settings {
         defaults.set(access.changes, forKey: "changes")
         defaults.set(access.calendarIDs.sorted(), forKey: "calendarIDs")
         defaults.set(access.listIDs.sorted(), forKey: "listIDs")
+        defaults.set(access.location, forKey: "location")
+        defaults.set(access.exactLocation, forKey: "exactLocation")
     }
 }

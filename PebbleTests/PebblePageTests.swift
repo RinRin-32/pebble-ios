@@ -112,6 +112,19 @@ import WebKit
         while preferences.isFraudulentWebsiteWarningEnabled { await Task.yield() }
     }
 
+    @Test(.timeLimit(.minutes(1))) func aClosedWindowEndsItsSignIn() async throws {
+        let page = PebblePage()
+        page.trust(try ServerAddress("http://localhost:59999"))
+        let preferences = page.view.configuration.preferences
+        page.view.loadHTMLString("<p>pebble</p>", baseURL: URL(string: "http://localhost:59999"))
+        while page.view.isLoading { await Task.yield() }
+        _ = try await page.view.evaluateJavaScript("window.open('http://localhost:59999/v1/api/mcp/oauth/start'); 1")
+        while !preferences.isFraudulentWebsiteWarningEnabled { await Task.yield() }
+        #expect(page.popup != nil)
+        page.popup = nil
+        #expect(!preferences.isFraudulentWebsiteWarningEnabled)
+    }
+
     @Test func requestsAreNotRedirected() async {
         let url = URL(string: "https://pebble.example.com")!
         let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: nil)!

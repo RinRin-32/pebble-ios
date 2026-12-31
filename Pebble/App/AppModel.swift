@@ -7,6 +7,9 @@ final class AppModel {
     let settings: Settings
     let page: PebblePage
     let store = EventKitStore()
+    let locator = Locator()
+    /// What pebble just did with the location, shown for a moment.
+    private(set) var notice: String?
     let device: DeviceConnection
     var showsSettings = false
     /// Logging out, or going to another address. It can take half a minute.
@@ -20,12 +23,21 @@ final class AppModel {
         self.settings = settings
         page = PebblePage(defaults: settings.defaults, data: data, limit: limit)
         let entries = EntryService(store: store) { await settings.access }
+        let shown = Shown()
+        let places = PlaceService(
+            store: locator, access: { await settings.access }, isInFront: { await UIApplication.shared.isInFront },
+            used: { await shown.tell($0) })
         device = DeviceConnection(
             settings: settings,
             around: .init(
-                status: { DeviceStatus(settings.access, hasAccess: EventKitStore.hasAccess) },
-                login: { [page] in await page.login(for: $0) }),
-            handle: entries.handle)
+                status: {
+                    DeviceStatus(settings.access, hasLocation: Locator.hasAccess, hasAccess: EventKitStore.hasAccess)
+                },
+                login: { [page] in await page.login(for: $0) })
+        ) { request in
+            request.action.isPlace ? await places.handle(request) : await entries.handle(request)
+        }
+        shown.show = { [weak self] in self?.show($0) }
         page.openSettings = { [weak self] in self?.showsSettings = true }
         page.loginChanged = { [weak self] in self?.device.restart() }
         settings.accessReduced = { [weak self] in self?.device.accessReduced() }
@@ -68,6 +80,14 @@ final class AppModel {
         device.restart()
     }
 
+    private func show(_ notice: String) {
+        self.notice = notice
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            if self.notice == notice { self.notice = nil }
+        }
+    }
+
     func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
@@ -94,4 +114,15 @@ final class AppModel {
         UIApplication.shared.endBackgroundTask(background)
         background = .invalid
     }
+}
+
+/// Lets a service made before the model reach it.
+@MainActor private final class Shown {
+    var show: ((String) -> Void)?
+    nonisolated init() {}
+    func tell(_ notice: String) { show?(notice) }
+}
+
+extension UIApplication {
+    fileprivate var isInFront: Bool { applicationState != .background }
 }

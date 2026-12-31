@@ -1,3 +1,4 @@
+import CoreLocation
 import XCTest
 
 /// The whole app against `tools/fake_pebble.py`, which has to be running.
@@ -69,6 +70,12 @@ final class AppTests: XCTestCase {
         logIn()
         let web = app.webViews.firstMatch
         for (button, said) in [("OK", "Said yes"), ("Cancel", "Said no")] {
+            // The second time after a sign-in on another site.
+            if button == "Cancel" {
+                web.links["Sign in elsewhere"].tap()
+                XCTAssert(web.staticTexts["Said yes"].waitForNonExistence(timeout: 10))
+                XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 10))
+            }
             web.buttons["Ask me"].tap()
             let answer = app.alerts.buttons[button].firstMatch
             XCTAssert(answer.waitForExistence(timeout: 10), "No question from the page")
@@ -198,6 +205,37 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(titles?.filter { $0 == title }.count, 2)
     }
 
+    func testLocation() async throws {
+        app.resetAuthorizationStatus(for: .location)
+        XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 48.8584, longitude: 2.2945))
+        app.launchArguments = ["-address", server.absoluteString]
+        app.launch()
+        logIn()
+        app.webViews.firstMatch.buttons["App settings"].tap()
+        let location = app.switches["Location"]
+        show(location)
+        location.flip()
+        allow("Allow While Using App")
+        let exact = app.switches["Exact position"]
+        XCTAssert(exact.waitForExistence(timeout: 10))
+        show(exact)
+        var answer = try await ask("location_get")
+        // iOS makes it rough as well, by some kilometres.
+        let lat = try XCTUnwrap(data(answer)["lat"] as? Double, "\(answer)")
+        XCTAssertEqual(lat, 48.86, accuracy: 0.2)
+        XCTAssertEqual(lat * 50, (lat * 50).rounded(), accuracy: 1e-6)
+        XCTAssertEqual(data(answer)["approximate"] as? Bool, true)
+        attach("location")
+        exact.flip()
+        XCTAssertEqual(exact.value as? String, "1")
+        answer = try await ask("location_get")
+        XCTAssertEqual(try XCTUnwrap(data(answer)["lat"] as? Double, "\(answer)"), 48.8584, accuracy: 0.0005)
+        app.buttons["Done"].firstMatch.tap()
+        _ = try await ask("location_get")
+        XCTAssert(app.staticTexts["pebble asked where you are"].waitForExistence(timeout: 5))
+        attach("notice")
+    }
+
     /// The login survives a new start of the app, and other sites open outside.
     func testStaysLoggedIn() async throws {
         app.launchArguments = ["-address", server.absoluteString]
@@ -273,6 +311,11 @@ final class AppTests: XCTestCase {
         XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 20))
         web.buttons["Log in"].tap()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 10))
+    }
+
+    /// For iOS a row can be tapped as soon as its first line is on the screen, but its middle may not be.
+    private func show(_ row: XCUIElement) {
+        for _ in 0..<4 where row.frame.maxY > app.frame.maxY - 40 { app.swipeUp() }
     }
 
     /// With the settings open.

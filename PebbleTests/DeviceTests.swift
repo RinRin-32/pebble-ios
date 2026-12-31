@@ -6,18 +6,23 @@ import Testing
 
 @Suite struct DeviceRulesTests {
     @Test func offersOnlyWhatIsOnAndAllowed() {
-        let status = DeviceStatus(Access(calendar: true, reminders: true)) { $0 == .event }
+        let status = DeviceStatus(Access(calendar: true, reminders: true), hasLocation: true) { $0 == .event }
         #expect(status.enabled && status.capabilities == ["calendar"])
-        #expect(status.permissions == ["calendar": true, "reminders": false, "changes": false])
-        #expect(!DeviceStatus(Access()) { _ in true }.enabled)
+        #expect(status.permissions == ["calendar": true, "reminders": false, "changes": false, "location": true])
+        #expect(DeviceStatus(Access(location: true), hasLocation: true) { _ in false }.capabilities == ["location"])
+        #expect(!DeviceStatus(Access(location: true), hasLocation: false) { _ in true }.enabled)
+        #expect(!DeviceStatus(Access(), hasLocation: true) { _ in true }.enabled)
     }
 
     @Test func lessAccessIsNoticed() {
-        let all = Access(calendar: true, reminders: true, changes: true, calendarIDs: ["a", "b"], listIDs: ["c"])
+        let all = Access(
+            calendar: true, reminders: true, changes: true, calendarIDs: ["a", "b"], listIDs: ["c"],
+            location: true, exactLocation: true)
         #expect(!all.isReduced(from: all) && !all.isReduced(from: Access()) && Access().isReduced(from: all))
         for change: (inout Access) -> Void in [
             { $0.calendar = false }, { $0.reminders = false }, { $0.changes = false },
-            { $0.calendarIDs = ["a", "d"] }, { $0.listIDs = [] },
+            { $0.calendarIDs = ["a", "d"] }, { $0.listIDs = [] }, { $0.location = false },
+            { $0.exactLocation = false },
         ] {
             var less = all
             change(&less)

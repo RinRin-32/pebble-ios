@@ -72,7 +72,7 @@ import Testing
         device = DeviceConnection(
             settings: settings,
             around: .init(
-                status: { DeviceStatus(settings.access) { _ in true } },
+                status: { DeviceStatus(settings.access, hasLocation: false) { _ in true } },
                 login: { [weak self] _ in self?.login },
                 connect: { _, _ in
                     let new = FakeSocket()

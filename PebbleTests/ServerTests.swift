@@ -115,9 +115,15 @@ import Testing
         #expect(decide("https://pebble.example.com/v1/api/auth/oidc/authorize") == .allow)
         #expect(decide("https://login.example.org/form") == .allow)
         #expect(decide("http://login.example.org/form") == .cancel)
+        // The fraud check has begun by then, so once more without it, but only once.
+        #expect(decide("https://pebble.example.com/v1/api/auth/oidc/callback?code=1") == .loadAgain)
         #expect(decide("https://pebble.example.com/v1/api/auth/oidc/callback?code=1") == .allow)
         // The login is over, and nobody clicked.
         #expect(decide("https://login.example.org/form") == .cancel)
+        // A form cannot be sent twice.
+        #expect(decide("https://pebble.example.com/v1/api/auth/oidc/authorize") == .allow)
+        let back = URL(string: "https://pebble.example.com/v1/api/auth/oidc/callback")
+        #expect(rules.decide(back, in: .main, clicked: false, isGet: false) == .allow)
     }
 }
 
@@ -128,11 +134,13 @@ import Testing
         let settings = Settings(defaults: defaults)
         #expect(settings.address == nil)
         #expect(settings.access == Access())
-        #expect(!settings.access.isAnythingOn && !settings.access.changes)
+        #expect(!settings.access.hasEntries && !settings.access.location && !settings.access.changes)
 
         settings.use(try ServerAddress("https://one.example.com"))
         settings.access.calendar = true
         settings.access.calendarIDs = ["a"]
+        settings.access.location = true
+        settings.access.exactLocation = true
         let again = Settings(defaults: defaults)
         #expect(again.address == settings.address)
         #expect(again.access == settings.access)

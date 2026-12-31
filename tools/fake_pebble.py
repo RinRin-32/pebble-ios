@@ -34,6 +34,7 @@ a,button,input{display:block;margin:14px 0;font-size:18px;color:#8cf}</style>
 <div id="login-overlay" style="display:none"><button id="login">Log in</button></div>
 <a href="https://example.com/">Other site</a>
 <a href="/popup" target="_blank">New window</a>
+<a href="/v1/api/auth/oidc/authorize">Sign in elsewhere</a>
 <button id="confirm">Ask me</button>
 <button id="save">Save a file</button>
 <button id="mic">Microphone</button>
@@ -139,6 +140,8 @@ class Handler(BaseHTTPRequestHandler):
             self.answer("<h1>In a new window</h1>", kind="text/html")
         elif self.path == "/v1/api/auth/whoami":
             self.answer({}, 200 if self.logged_in() else 401)
+        elif self.path == "/v1/api/auth/oidc/authorize":  # and straight back
+            self.answer({}, 302, headers=[("Location", "/")])
         elif self.path == "/v1/api/devices/connect":
             self.connect_device()
         elif self.path == "/fake/frames":

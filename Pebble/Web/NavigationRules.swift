@@ -3,7 +3,8 @@ import Foundation
 /// Where a navigation goes. Pebble stays in the app, links to other sites open
 /// in the browser.
 struct NavigationRules {
-    enum Decision: Equatable { case allow, openOutside, cancel }
+    /// `loadAgain`: stop this one and load the same request anew.
+    enum Decision: Equatable { case allow, loadAgain, openOutside, cancel }
     enum Frame { case main, inner, newWindow }
 
     let address: ServerAddress
@@ -15,11 +16,15 @@ struct NavigationRules {
 
     init(address: ServerAddress) { self.address = address }
 
-    mutating func decide(_ url: URL?, in frame: Frame, clicked: Bool) -> Decision {
+    mutating func decide(_ url: URL?, in frame: Frame, clicked: Bool, isGet: Bool = true) -> Decision {
         guard let url, let scheme = url.scheme?.lowercased() else { return .cancel }
         if address.contains(url) {
-            if frame == .main { isSigningIn = Self.signInPaths.contains(url.path()) }
-            return .allow
+            guard frame == .main else { return .allow }
+            let wasSigningIn = isSigningIn
+            isSigningIn = Self.signInPaths.contains(url.path())
+            // iOS began its fraud check of this page before asking, and the page's dialogs
+            // would wait for it. Loaded again, it is not checked.
+            return wasSigningIn && !isSigningIn && isGet ? .loadAgain : .allow
         }
         switch scheme {
         case "about": return .allow

@@ -22,7 +22,14 @@ final class PebblePage: NSObject {
     private(set) var hasMenu = true
     /// "light", "dark", or empty to follow iOS.
     private(set) var theme = ""
-    var popup: Popup?
+    var popup: Popup? {
+        didSet {
+            // However it was closed: a sign-in given up half way is over.
+            guard let old = oldValue?.view, old !== popup?.view else { return }
+            rules[ObjectIdentifier(old)] = nil
+            checkForFraudIfNeeded()
+        }
+    }
     var savedFile: SavedFile?
 
     /// Logging out did not work, so nothing may use the login that is still there.
@@ -125,9 +132,15 @@ final class PebblePage: NSObject {
     func trust(_ address: ServerAddress) {
         self.address = address
         rules = [ObjectIdentifier(view): NavigationRules(address: address)]
-        view.configuration.preferences.isFraudulentWebsiteWarningEnabled = false
+        checkForFraudIfNeeded()
         problem = nil
         hasMenu = true
+    }
+
+    /// Until iOS has checked a page for fraud, its dialogs wait, and with them the page. On
+    /// iOS 27 that can be for ever. So not for pebble itself, only while signing in elsewhere.
+    private func checkForFraudIfNeeded() {
+        view.configuration.preferences.isFraudulentWebsiteWarningEnabled = rules.values.contains(where: \.isSigningIn)
     }
 
     func reload() {
@@ -155,6 +168,7 @@ final class PebblePage: NSObject {
         if let popup { _ = await end(popup.view) }
         popup = nil
         if await !end(view) { replaceView() }
+        try? FileManager.default.removeItem(at: Self.downloadFolder)
         guard !couldNotLogOut else { return false }
         _ = await limit.atMost(.seconds(5), "Removing the data") { [data] in await data.removeAll() }
         await removal.finish(address)
@@ -253,16 +267,20 @@ extension PebblePage: WKScriptMessageHandler {
 
 extension PebblePage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard let address else { return .cancel }
+        // A closed window has no say any more.
+        guard let address, webView === view || webView === popup?.view else { return .cancel }
         let url = action.request.url
         let frame: NavigationRules.Frame = action.targetFrame.map { $0.isMainFrame ? .main : .inner } ?? .newWindow
         let decision = rules[ObjectIdentifier(webView), default: NavigationRules(address: address)].decide(
-            url, in: frame, clicked: action.navigationType == .linkActivated)
-        // Until iOS has checked a page for fraud, its dialogs wait, and with them the page. On
-        // iOS 27 that can be for ever. So not for pebble itself, only while signing in elsewhere.
-        view.configuration.preferences.isFraudulentWebsiteWarningEnabled = rules.values.contains(where: \.isSigningIn)
+            url, in: frame, clicked: action.navigationType == .linkActivated,
+            isGet: action.request.httpMethod == "GET")
+        checkForFraudIfNeeded()
         switch decision {
         case .allow: return action.shouldPerformDownload ? .download : .allow
+        case .loadAgain:
+            let request = action.request
+            Task { webView.load(request) }
+            return .cancel
         case .openOutside:
             if let url { openOutside(url) }
             return .cancel
