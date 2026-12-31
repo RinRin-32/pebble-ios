@@ -11,7 +11,9 @@ Calendar and Reminders.
   until you switch it on, and only the lists you pick), changes on or off, log out.
   You find them as "App settings" in pebble's settings menu, or by holding the
   app's icon.
-- pebble reaches Calendar and Reminders only while the app is open.
+- Location, off at first: places near you with Apple Maps. Only the area, unless you
+  switch on "Exact position", and only while the app is in front.
+- pebble reaches all this only while the app is open.
 
 ## Build
 

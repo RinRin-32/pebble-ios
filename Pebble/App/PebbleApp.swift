@@ -60,6 +60,18 @@ struct RootView: View {
                     .padding(.trailing, 12)
             }
         }
+        .overlay(alignment: .bottom) {
+            if let notice = model.notice {
+                Label(notice, systemImage: "location.fill")
+                    .font(.footnote)
+                    .padding(10)
+                    .background(.regularMaterial, in: .capsule)
+                    .padding(.bottom, 120)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.default, value: model.notice)
         .sheet(item: $page.savedFile) { ShareSheet(file: $0.url).presentationDetents([.medium, .large]) }
         .preferredColorScheme(
             model.page.theme == "light" ? .light : model.page.theme == "dark" ? .dark : nil)

@@ -136,6 +136,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = pebble;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Lets pebble see and change the calendars you pick in Settings.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Lets pebble see and change the reminder lists you pick in Settings.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Lets pebble find places near you, while the app is open.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "For talking to pebble in voice mode.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "For photos you send, and for showing things to pebble in voice mode.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "For saving pictures from a chat.";
@@ -158,6 +159,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = pebble;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Lets pebble see and change the calendars you pick in Settings.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Lets pebble see and change the reminder lists you pick in Settings.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Lets pebble find places near you, while the app is open.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "For talking to pebble in voice mode.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "For photos you send, and for showing things to pebble in voice mode.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "For saving pictures from a chat.";

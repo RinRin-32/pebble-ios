@@ -7,6 +7,12 @@ final class AppModel {
     let settings: Settings
     let page: PebblePage
     let store = EventKitStore()
+    let locator = Locator()
+    /// What pebble just did with the location, shown for a moment.
+    private(set) var notice: String?
+    /// What iOS allows. The settings show it, and iOS does not tell them about changes.
+    private(set) var allowed: Allowed
+    @ObservationIgnored private let look: () -> Allowed
     let device: DeviceConnection
     var showsSettings = false
     /// Logging out, or going to another address. It can take half a minute.
@@ -16,16 +22,29 @@ final class AppModel {
     /// Finishes a logout that the app was closed in.
     @ObservationIgnored private(set) var starting: Task<Void, Never>?
 
-    init(settings: Settings = Settings(), data: any WebData = WebKitData(), limit: Limit = Limit()) {
+    init(
+        settings: Settings = Settings(), data: any WebData = WebKitData(), limit: Limit = Limit(),
+        look: @escaping () -> Allowed = { .now }
+    ) {
+        (self.look, allowed) = (look, look())
         self.settings = settings
         page = PebblePage(defaults: settings.defaults, data: data, limit: limit)
         let entries = EntryService(store: store) { await settings.access }
+        let shown = Shown()
+        let places = PlaceService(
+            store: locator, access: { await settings.access }, isInFront: { await UIApplication.shared.isInFront },
+            used: { await shown.tell($0) })
         device = DeviceConnection(
             settings: settings,
             around: .init(
-                status: { DeviceStatus(settings.access, hasAccess: EventKitStore.hasAccess) },
-                login: { [page] in await page.login(for: $0) }),
-            handle: entries.handle)
+                status: {
+                    DeviceStatus(settings.access, hasLocation: Locator.hasAccess, hasAccess: EventKitStore.hasAccess)
+                },
+                login: { [page] in await page.login(for: $0) })
+        ) { request in
+            request.action.isPlace ? await places.handle(request) : await entries.handle(request)
+        }
+        shown.show = { [weak self] in self?.show($0) }
         page.openSettings = { [weak self] in self?.showsSettings = true }
         page.loginChanged = { [weak self] in self?.device.restart() }
         settings.accessReduced = { [weak self] in self?.device.accessReduced() }
@@ -68,6 +87,20 @@ final class AppModel {
         device.restart()
     }
 
+    private func show(_ notice: String) {
+        self.notice = notice
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            if self.notice == notice { self.notice = nil }
+        }
+    }
+
+    /// After a question of iOS, and after a visit to its settings.
+    func permissionsChanged() {
+        allowed = look()
+        device.settingsChanged()
+    }
+
     func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
@@ -78,6 +111,7 @@ final class AppModel {
             }
         case .active:
             endBackground()
+            allowed = look()
             device.resume()
             page.wake()
         default: break
@@ -94,4 +128,24 @@ final class AppModel {
         UIApplication.shared.endBackgroundTask(background)
         background = .invalid
     }
+}
+
+struct Allowed: Equatable {
+    var entries: Set<EntryKind>
+    var location: Bool
+
+    @MainActor static var now: Allowed {
+        Allowed(entries: Set(EntryKind.allCases.filter(EventKitStore.hasAccess)), location: Locator.hasAccess)
+    }
+}
+
+/// Lets a service made before the model reach it.
+@MainActor private final class Shown {
+    var show: ((String) -> Void)?
+    nonisolated init() {}
+    func tell(_ notice: String) { show?(notice) }
+}
+
+extension UIApplication {
+    fileprivate var isInFront: Bool { applicationState == .active }
 }

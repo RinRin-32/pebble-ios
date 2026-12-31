@@ -3,14 +3,16 @@ import PebbleProtocol
 extension DeviceStatus {
     /// What this phone can do for pebble right now. `changes` lets pebble leave
     /// out the tools that would be refused anyway.
-    init(_ access: Access, hasAccess: (EntryKind) -> Bool) {
+    init(_ access: Access, hasLocation: Bool, hasAccess: (EntryKind) -> Bool) {
         var capabilities: [String] = []
         if access.calendar && hasAccess(.event) { capabilities.append("calendar") }
         if access.reminders && hasAccess(.reminder) { capabilities.append("reminders") }
+        if access.location && hasLocation { capabilities.append("location") }
         self.init(
             enabled: !capabilities.isEmpty, capabilities: capabilities,
             permissions: [
                 "calendar": hasAccess(.event), "reminders": hasAccess(.reminder), "changes": access.changes,
+                "location": hasLocation,
             ])
     }
 }

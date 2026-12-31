@@ -26,7 +26,8 @@ struct SettingsView: View {
                 if !isFirstRun {
                     entries(.event)
                     entries(.reminder)
-                    if settings.access.isAnythingOn { changes }
+                    if settings.access.hasEntries { changes }
+                    location
                     account
                 }
             }
@@ -83,7 +84,7 @@ struct SettingsView: View {
         Section {
             Toggle(kind.name, isOn: isOn(kind))
             if settings.access.isOn(kind) {
-                if EventKitStore.hasAccess(kind) {
+                if model.allowed.entries.contains(kind) {
                     ForEach(lists[kind] ?? []) { list in
                         Toggle(list.name, isOn: isPicked(kind, list.id)).padding(.leading)
                     }
@@ -111,9 +112,30 @@ struct SettingsView: View {
         }
     }
 
+    private var location: some View {
+        Section {
+            Toggle("Location", isOn: isLocationOn)
+            if settings.access.location {
+                if model.allowed.location {
+                    Toggle("Exact position", isOn: $settings.access.exactLocation).padding(.leading)
+                } else {
+                    Button("Allow Location in iOS Settings") {
+                        openURL(URL(string: UIApplication.openSettingsURLString)!)
+                    }
+                }
+            }
+        } footer: {
+            Text(
+                "For places near you. What pebble learns stays in the chat, for everyone who can read it. "
+                    + "pebble can ask only while the app is in front, and you see it each time. "
+                    + "Without “Exact position” it learns only the area. "
+                    + "Apple is asked for places and for the name of the town.")
+        }
+    }
+
     private var account: some View {
         Section {
-            LabeledContent("Calendar connection", value: model.device.state.text)
+            LabeledContent("Connection for chats", value: model.device.state.text)
             if case .held = model.device.state {
                 Button("Connect again", action: model.device.connectAgain)
             }
@@ -178,8 +200,20 @@ struct SettingsView: View {
             if kind == .event { settings.access.calendar = on } else { settings.access.reminders = on }
             Task {
                 if on { _ = await model.store.ask(kind) }
+                model.permissionsChanged()
                 await loadLists()
-                model.device.settingsChanged()
+            }
+        }
+    }
+
+    private var isLocationOn: Binding<Bool> {
+        Binding {
+            settings.access.location
+        } set: { on in
+            settings.access.location = on
+            Task {
+                if on { await model.locator.ask() }
+                model.permissionsChanged()
             }
         }
     }
@@ -194,7 +228,7 @@ struct SettingsView: View {
     }
 
     private func loadLists() async {
-        for kind in EntryKind.allCases where settings.access.isOn(kind) && EventKitStore.hasAccess(kind) {
+        for kind in EntryKind.allCases where settings.access.isOn(kind) && model.allowed.entries.contains(kind) {
             lists[kind] = await model.store.lists(kind)
         }
     }
