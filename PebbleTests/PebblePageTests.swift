@@ -88,6 +88,26 @@ import WebKit
         #expect(await page.login(for: address) == nil)
     }
 
+    /// WebKit waits for every page before it says that the data is gone, also for one that hangs.
+    @Test(.timeLimit(.minutes(1))) func aFrozenPageDoesNotStopALogout() async throws {
+        let page = PebblePage()
+        let address = try ServerAddress("http://localhost:1")
+        page.trust(address)
+        await page.view.configuration.websiteDataStore.httpCookieStore.setCookie(try cookie())
+        page.view.loadHTMLString("<p>old</p>", baseURL: address.url)
+        while page.view.isLoading { await Task.yield() }
+        // It has to end: the simulator keeps the process otherwise.
+        Task {
+            _ = try? await page.view.evaluateJavaScript(
+                "const end = Date.now() + 40000; while (Date.now() < end) {}; 1")
+        }
+        await Task.yield()
+        let start = ContinuousClock.now
+        await page.forget()
+        #expect(ContinuousClock.now - start < .seconds(30))
+        #expect(await page.login(for: address) == nil)
+    }
+
     /// The app started with a login and never saw it change.
     @Test(.timeLimit(.minutes(1))) func aLogoutIsNoticedAfterANewStart() async throws {
         let cookies = WKWebsiteDataStore.default().httpCookieStore

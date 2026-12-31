@@ -113,21 +113,50 @@ final class PebblePage: NSObject {
         if let popup { await end(popup.view) }
         popup = nil
         await end(view)
+        // The login first: the rest may take long.
+        await removeLogin()
         let store = view.configuration.websiteDataStore
-        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        if let address {
-            for cookie in await store.httpCookieStore.allCookies() where address.isLogin(cookie) {
-                await store.httpCookieStore.deleteCookie(cookie)
-            }
+        await atMost(.seconds(5), "Removing the data") {
+            await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         }
+        await removeLogin()
         isForgetting = false
         await readLogin()
     }
 
+    private func removeLogin() async {
+        guard let address else { return }
+        let cookies = view.configuration.websiteDataStore.httpCookieStore
+        for cookie in await cookies.allCookies() where address.isLogin(cookie) {
+            await cookies.deleteCookie(cookie)
+        }
+    }
+
+    /// WebKit waits for an answer of every page, and a page that hangs gives none. The work
+    /// itself goes on after the limit.
+    private func atMost(_ limit: Duration, _ name: String, _ work: @escaping @MainActor () async -> Void) async {
+        let (finished, end) = AsyncStream<Bool>.makeStream()
+        Task {
+            await work()
+            end.yield(true)
+        }
+        let timer = Task {
+            try await Task.sleep(for: limit)
+            end.yield(false)
+        }
+        for await inTime in finished {
+            if !inTime { Self.log.error("\(name, privacy: .public) took too long, going on") }
+            break
+        }
+        timer.cancel()
+    }
+
     /// Turns microphone and camera off and replaces the page with an empty one.
     private func end(_ view: WKWebView) async {
-        await view.setMicrophoneCaptureState(.none)
-        await view.setCameraCaptureState(.none)
+        await atMost(.seconds(2), "Ending microphone and camera") {
+            await view.setMicrophoneCaptureState(.none)
+            await view.setCameraCaptureState(.none)
+        }
         view.stopLoading()
         view.loadHTMLString("", baseURL: nil)
         // At most five seconds, for a page that hangs.
