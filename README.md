@@ -4,7 +4,29 @@ An iPhone app for [pebble](https://github.com/RinRin-32/pebble): your own pebble
 server in an app, with the parts of iOS a web page cannot reach, starting with
 Calendar and Reminders.
 
-**Early work, not usable yet.**
+**Early work.** Tested in the simulator, not yet on a phone.
+
+- pebble's own web UI with its login, dialogs, files, microphone and camera.
+- Settings: the address with a connection test, Calendar and Reminders (each off
+  until you switch it on, and only the lists you pick), changes on or off, log out.
+  You find them as "App settings" in pebble's settings menu, or by holding the
+  app's icon.
+- pebble reaches Calendar and Reminders only while the app is open.
+
+## Build
+
+Xcode 27.3, iOS 17 or newer. For a phone, put your team in `Local.xcconfig`
+(ignored by git):
+
+```
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+```
+
+Then open `Pebble.xcodeproj` and run. New files in the folders are picked up by
+themselves. More: [tests](docs/TESTING.md), [speed](docs/RESPONSIVENESS.md),
+[notifications](docs/NOTIFICATIONS.md), [safety](docs/SAFETY.md).
+
+## Address
 
 You enter the address of your pebble in Settings. Nothing goes through anyone
 else's server. See also [pebble for macOS](https://github.com/RinRin-32/pebble-macos),

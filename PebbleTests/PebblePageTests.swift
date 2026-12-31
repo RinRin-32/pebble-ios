@@ -1,0 +1,97 @@
+import Foundation
+import Testing
+import WebKit
+
+@testable import Pebble
+
+/// The app's script and its messages, in a real web view with a page from memory.
+@MainActor @Suite(.serialized) struct PebblePageTests {
+    private static let html = """
+        <body><div class="rail-scroll"></div>
+        <div id="login-overlay" style="display:none"></div></body>
+        """
+
+    private func page(_ html: String = html) async throws -> PebblePage {
+        let page = PebblePage()
+        let address = try ServerAddress("https://pebble.example.com")
+        page.trust(address)
+        page.view.loadHTMLString(html, baseURL: address.url)
+        while page.view.isLoading { await Task.yield() }
+        return page
+    }
+
+    private func click(_ page: PebblePage) async throws {
+        _ = try await page.view.evaluateJavaScript("document.getElementById('pebble-app-settings').click(); 1")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func settingsButtonInPebblesMenu() async throws {
+        let page = try await page()
+        var opened = false
+        page.openSettings = { opened = true }
+        try await click(page)
+        while !opened { await Task.yield() }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func otherSitesCannotUseTheApp() async throws {
+        let page = try await page()
+        var opened = 0
+        page.openSettings = { opened += 1 }
+        page.trust(try ServerAddress("https://other.example.com"))
+        try await click(page)
+        #expect(opened == 0)
+        page.trust(try ServerAddress("https://pebble.example.com"))
+        try await click(page)
+        // Messages arrive in order, so the first click would have been counted by now.
+        while opened == 0 { await Task.yield() }
+        #expect(opened == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func pagesCannotSeeTheAppsMessages() async throws {
+        let page = try await page()
+        let type = try await page.view.evaluateJavaScript("typeof (window.webkit?.messageHandlers?.pebbleApp)")
+        #expect(type as? String == "undefined")
+    }
+
+    /// Without a tap a page opens nothing, neither a window nor the browser.
+    @Test(.timeLimit(.minutes(1))) func windowsNeedATap() async throws {
+        let page = PebblePage()
+        var opened: [URL] = []
+        page.openOutside = { opened.append($0) }
+        let address = try ServerAddress("https://pebble.example.com")
+        page.trust(address)
+        page.view.loadHTMLString(
+            """
+            <a id="a" target="_blank" href="https://example.com/a"></a>
+            <script>window.open("https://example.com/b"); window.open("/popup"); a.click();</script>
+            """, baseURL: address.url)
+        while page.view.isLoading { await Task.yield() }
+        // Scripts of the app count as a tap. It comes last, so the others would be there too.
+        _ = try await page.view.evaluateJavaScript("window.open('https://example.com/tap'); 1")
+        while !opened.contains(where: { $0.path() == "/tap" }) { await Task.yield() }
+        #expect(opened.map { $0.path() } == ["/tap"])
+        #expect(page.popup == nil)
+    }
+
+    /// The check holds back the page's dialogs, so it is only for sign-in pages of other sites.
+    @Test(.timeLimit(.minutes(1))) func fraudIsCheckedWhileSigningIn() async throws {
+        let page = PebblePage()
+        let address = try ServerAddress("http://localhost:1")
+        let preferences = page.view.configuration.preferences
+        page.load(address)
+        #expect(!preferences.isFraudulentWebsiteWarningEnabled)
+        page.view.load(URLRequest(url: address.url.appending(path: "v1/api/auth/oidc/authorize")))
+        while !preferences.isFraudulentWebsiteWarningEnabled { await Task.yield() }
+        page.view.load(URLRequest(url: address.url))
+        while preferences.isFraudulentWebsiteWarningEnabled { await Task.yield() }
+    }
+
+    @Test func requestsAreNotRedirected() async {
+        let url = URL(string: "https://pebble.example.com")!
+        let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: nil)!
+        let task = URLSession.shared.dataTask(with: url)
+        let next = await NoRedirects().urlSession(
+            .shared, task: task, willPerformHTTPRedirection: response,
+            newRequest: URLRequest(url: URL(string: "https://evil.example.com")!))
+        #expect(next == nil)
+    }
+}

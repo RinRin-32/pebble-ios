@@ -1,0 +1,68 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      URL: https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+      SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Look for secrets in every commit
+        run: |
+          curl -fsSL "$URL" -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --verbose .
+      - name: No private names or addresses
+        run: python3 tools/check_private.py
+
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      OPTIONS: >-
+        -project Pebble.xcodeproj -scheme Pebble -derivedDataPath build
+        -destination platform=iOS\ Simulator,name=iPhone\ 17 -parallel-testing-enabled NO
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Format
+        run: xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
+      # Warnings are errors, set in Config/Pebble.xcconfig.
+      - name: Build
+        id: build
+        run: eval xcodebuild "$OPTIONS" CODE_SIGNING_ALLOWED=NO -quiet build-for-testing
+      - name: Logic tests
+        run: >-
+          eval xcodebuild "$OPTIONS" -enableCodeCoverage YES -resultBundlePath logic.xcresult
+          -only-testing:PebbleTests test-without-building
+      # Also when a logic test failed, to learn both at once. The job still fails.
+      - name: The app against a fake pebble
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python3 tools/fake_pebble.py &
+          eval xcodebuild "$OPTIONS" -resultBundlePath app.xcresult -only-testing:PebbleUITests test-without-building
+      - name: Coverage
+        run: xcrun xccov view --report --only-targets logic.xcresult | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: results
+          path: "*.xcresult"
+          retention-days: 7

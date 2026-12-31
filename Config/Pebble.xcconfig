@@ -1,0 +1,13 @@
+// Your own team id goes in Local.xcconfig (ignored by git), one line:
+//   DEVELOPMENT_TEAM = YOUR_TEAM_ID
+#include? "../Local.xcconfig"
+
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+SWIFT_VERSION = 6.0
+SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+CODE_SIGN_STYLE = Automatic
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+ENABLE_USER_SCRIPT_SANDBOXING = YES
