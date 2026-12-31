@@ -101,6 +101,24 @@ private actor FakeStore: EntryStore {
         #expect(await store.writes == cases.count)
     }
 
+    /// "Look again" would cut the text again, for ever.
+    @Test func aShortenedTextIsNamed() async {
+        let cut = JSONValue.string("Bring… (shortened)")
+        var params: [String: JSONValue] = ["id": "e"]
+        let store = FakeStore(events: [event()], items: [Reminder(id: "r", listID: "home", title: "Milk")])
+        let start = JSONValue.string(Self.start)
+        for expect: JSONValue in [
+            ["title": "Dentist", "start": start, "notes": cut], ["title": "Dentist", "start": start, "location": cut],
+            ["title": cut, "start": start],
+        ] {
+            params["expect"] = expect
+            #expect(await run(.calendarDelete, .object(params), store: store) == .failure(.shortened))
+        }
+        let item: JSONValue = ["id": "r", "expect": ["title": cut], "done": .bool(true)]
+        #expect(await run(.reminderComplete, item, store: store) == .failure(.shortened))
+        #expect(await store.writes == 0)
+    }
+
     @Test func notesAndLocationAreCompared() async {
         var full = event()
         (full.notes, full.location) = ("Bring\nthe card", "Main street")
@@ -514,6 +532,18 @@ private final class FakeEventKit: EKEventStore {
             set {}
         }
     }
+    /// Its list is deleted right after the first look at it.
+    final class Vanishing: SavedReminder {
+        override var calendar: EKCalendar! {
+            get {
+                let kit = FakeEventKit.of(self)
+                kit.listLooks += 1
+                return kit.listLooks == 1 ? super.calendar : nil
+            }
+            set {}
+        }
+    }
+    var listLooks = 0
     private static nonisolated(unsafe) var key = 0
     private static func of(_ object: EKObject) -> FakeEventKit {
         objc_getAssociatedObject(object, &key) as! FakeEventKit
@@ -655,6 +685,16 @@ private final class FakeEventKit: EKEventStore {
         let store = EventKitStore(store: kit)
         #expect(try await store.reminders(lists: [kit.home.calendarIdentifier], done: false).isEmpty)
         await #expect(throws: DeviceError.gone) { try await store.updateReminder("r") { $0 } }
+    }
+
+    @Test func aListMayGoAwayAtAnyMoment() async throws {
+        object_setClass(kit.reminder, FakeEventKit.Vanishing.self)
+        let store = EventKitStore(store: kit)
+        #expect(try await store.reminders(lists: [kit.home.calendarIdentifier], done: false).count == 1)
+        kit.listLooks = 0
+        // Saved, but it cannot be shown any more.
+        await #expect(throws: DeviceError.maybeSaved) { try await store.updateReminder("r") { $0 } }
+        #expect(kit.reminderSaves == 1)
     }
 
     @Test func anInvitationFromAMomentAgoCounts() async throws {

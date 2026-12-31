@@ -95,7 +95,7 @@ struct EntryService: Sendable {
             let item = try await store.updateReminder(id) { reminder in
                 guard lists.contains(where: { $0.id == reminder.listID }) else { throw DeviceError.gone }
                 guard reminder.title == title, due == nil || due == .some(reminder.due) else {
-                    throw DeviceError.changed
+                    throw mismatch([title])
                 }
                 try mustWrite(reminder.listID, lists)
                 var reminder = reminder
@@ -167,11 +167,16 @@ struct EntryService: Sendable {
         guard event.title == expect.title, event.start == expect.start,
             expect.notes == nil || expect.notes == event.notes ?? "",
             expect.location == nil || expect.location == event.location ?? ""
-        else { throw DeviceError.changed }
+        else { throw mismatch([expect.title, expect.notes, expect.location]) }
         try mustWrite(event.calendarID, lists)
         if event.hasOthers {
             throw DeviceError(.denied, "Other people are in this event and would get mail. Change it in Calendar.")
         }
+    }
+
+    /// After "look again" a text that was too long would be cut again.
+    private func mismatch(_ texts: [String?]) -> DeviceError {
+        texts.contains { $0?.hasSuffix(String.shortenedMark) == true } ? .shortened : .changed
     }
 
     private func mustWrite(_ id: String, _ lists: [EntryList]) throws {
@@ -371,11 +376,13 @@ extension JSONValue {
 }
 
 extension String {
+    fileprivate static let shortenedMark = "… (shortened)"
+
     /// Between two scalars, not characters: one character can be of any length.
     fileprivate func shortened(to bytes: Int) -> String {
         guard utf8.count > bytes else { return self }
         var end = utf8.index(startIndex, offsetBy: bytes)
         while end.samePosition(in: unicodeScalars) == nil { end = utf8.index(before: end) }
-        return String(unicodeScalars[..<end]) + "… (shortened)"
+        return String(unicodeScalars[..<end]) + Self.shortenedMark
     }
 }
