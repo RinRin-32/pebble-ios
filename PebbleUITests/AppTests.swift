@@ -279,11 +279,21 @@ final class AppTests: XCTestCase {
         app.launch()
         let web = app.webViews.firstMatch
         XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 20))
+        var last = ""
+        /// iOS sometimes ignores a touch right after another gesture, so there is a second try.
+        func twice(_ attempt: () -> Bool) -> Bool { attempt() || attempt() }
         func expectNoZoom(_ after: String) {
-            web.buttons["Zoom"].tap()
-            let said = web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Zoomed to'")).firstMatch
-            XCTAssert(said.waitForExistence(timeout: 5))
-            XCTAssertEqual(said.label, "Zoomed to 1.00", after)
+            // Each answer has another number, so an old one does not count.
+            let said = web.staticTexts.matching(
+                NSPredicate(format: "label MATCHES 'Zoom [0-9]+: .*' AND label != %@", last)
+            ).firstMatch
+            let isNew = twice {
+                web.buttons["Zoom"].tap()
+                return said.waitForExistence(timeout: 5)
+            }
+            XCTAssert(isNew, after)
+            last = said.label
+            XCTAssert(last.hasSuffix(": 1.00"), "\(after): \(last)")
         }
         // iOS enlarges a page when a field with small text gets the focus.
         web.textFields["Note"].tap()
@@ -292,14 +302,59 @@ final class AppTests: XCTestCase {
         expectNoZoom("typing")
         web.staticTexts["Words to copy"].doubleTap()
         expectNoZoom("double tap")
-        web.pinch(withScale: 2, velocity: 2)
+        // Not in the middle of the page: there it opened the menu for choosing a file.
+        web.images["Picture"].pinch(withScale: 2, velocity: 2)
         expectNoZoom("pinch")
         web.links["Other site"].press(forDuration: 1.5)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copy'")).count, 0, "link")
         web.images["Picture"].press(forDuration: 1.5)
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Copy'")).count, 0, "picture")
-        web.staticTexts["Words to copy"].press(forDuration: 1.5)
-        XCTAssert(app.menuItems["Copy"].waitForExistence(timeout: 5) || app.buttons["Copy"].exists)
+        let hasMenu = twice {
+            web.staticTexts["Words to copy"].press(forDuration: 1.5)
+            return app.menuItems["Copy"].waitForExistence(timeout: 10) || app.buttons["Copy"].exists
+        }
+        XCTAssert(hasMenu)
+    }
+
+    /// The fake pebble under its other port. A typed address is never lost without a word.
+    func testANewAddress() {
+        let new = "http://localhost:8766/"
+        app.launchArguments = ["-address", "", "-location", "YES"]
+        app.launch()
+        let address = app.textFields["address"]
+        XCTAssert(address.waitForExistence(timeout: 10))
+        address.tap()
+        address.typeText(server.absoluteString)
+        app.buttons["Open"].tap()
+        logIn()
+        let web = app.webViews.firstMatch
+        for answer in ["Don’t save", "Save"] {
+            openSettings()
+            show("General")
+            XCTAssertEqual(address.value as? String, server.absoluteString + "/")
+            XCTAssertFalse(app.buttons["Save"].exists)
+            address.clear()
+            address.typeText(new)
+            XCTAssert(app.buttons["Save"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Reload pebble"].isEnabled)
+            app.navigationBars["General"].swipeDown(velocity: .fast)
+            show("Location")
+            XCTAssertEqual(app.switches["Let pebble use your location"].value as? String, "1")
+            show("General")
+            XCTAssertEqual(address.value as? String, new, "kept")
+            back.tap()
+            app.buttons["Done"].tap()
+            XCTAssert(app.staticTexts["Save the new address?"].waitForExistence(timeout: 5))
+            attach("save")
+            app.buttons[answer].firstMatch.tap()
+            XCTAssert(app.buttons["Done"].waitForNonExistence(timeout: 30))
+        }
+        XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 30))
+        app.buttons.matching(identifier: "App settings").firstMatch.tap()
+        show("General")
+        XCTAssertEqual(address.value as? String, new)
+        show("Location")
+        XCTAssertEqual(app.switches["Let pebble use your location"].value as? String, "0", "off for another pebble")
     }
 
     // MARK: Helpers
@@ -316,9 +371,10 @@ final class AppTests: XCTestCase {
     /// The way of a person: pebble's settings page, and in its list the app's own.
     private func openSettings() {
         let web = app.webViews.firstMatch
-        web.buttons["Settings"].tap()
         // pebble's style adds an arrow, which counts as part of the name.
         let entry = web.buttons.matching(NSPredicate(format: "label BEGINSWITH 'App settings'")).firstMatch
+        // Still open from the last time, pebble's page covers its own button.
+        if !entry.exists { web.buttons["Settings"].tap() }
         XCTAssert(entry.waitForExistence(timeout: 5))
         attach("pebble's settings")
         entry.tap()

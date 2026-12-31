@@ -5,7 +5,7 @@ import WebKit
 @testable import Pebble
 
 /// What the pages stored, without WebKit. It can stop answering.
-@MainActor private final class FakeData: WebData {
+@MainActor final class FakeData: WebData {
     var cookies: [HTTPCookie]
     /// How many more questions it answers. The others wait for `answerAll`.
     var answers = Int.max
@@ -234,6 +234,19 @@ import WebKit
         #expect(await third.finishEarlier())
         #expect(data.cookies.map(\.value) == ["new"])
         #expect(!removal(data, muchTime).isPending)
+    }
+
+    /// Siri can start the app, before an old login is gone.
+    @Test(.timeLimit(.minutes(1))) func aQuestionNeverUsesAnOldLogin() async {
+        let data = FakeData([login()])
+        #expect(await removal(data, muchTime).begin(old))
+        data.cookies = [login()]
+        let settings = Settings(defaults: defaults)
+        settings.use(old)
+        settings.shortcuts = true
+        let model = AppModel(settings: settings, data: data, limit: muchTime)
+        await #expect(throws: AskProblem.loggedOut) { try await model.ask("Hello") }
+        #expect(data.cookies.isEmpty)
     }
 
     /// The page may have renewed the login while it ended.

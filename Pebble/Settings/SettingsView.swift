@@ -6,6 +6,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case general = "General"
     case entries = "Calendar and reminders"
     case location = "Location"
+    case siri = "Siri and Shortcuts"
 
     var id: Self { self }
     var symbol: String {
@@ -13,6 +14,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .general: "slider.horizontal.3"
         case .entries: "calendar"
         case .location: "location"
+        case .siri: "mic"
         }
     }
 }
@@ -20,9 +22,19 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @State private var path: [SettingsSection] = []
+    /// Kept here, so that an address that is not saved yet survives going back to the list.
+    @State private var address: String
+    @State private var problem: String?
+    @State private var asksToSave = false
+
+    init(model: AppModel) {
+        self.model = model
+        _address = State(initialValue: model.settings.address?.url.absoluteString ?? "")
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Form {
                 ForEach(SettingsSection.allCases) { section in
                     NavigationLink(value: section) {
@@ -42,25 +54,63 @@ struct SettingsView: View {
             }
             .settingsLook("Settings", isBusy: model.isLeaving)
             .toolbar {
-                if !model.isLeaving { Button("Done") { dismiss() } }
+                if !model.isLeaving {
+                    Button("Done") { if isChanged { asksToSave = true } else { dismiss() } }
+                        .confirmationDialog(
+                            "Save the new address?", isPresented: $asksToSave, titleVisibility: .visible
+                        ) {
+                            Button("Save", action: save)
+                            Button("Don’t save", role: .destructive) { dismiss() }
+                        } message: {
+                            Text(address)
+                        }
+                }
             }
             .navigationDestination(for: SettingsSection.self) { section in
                 switch section {
-                case .general: GeneralSettings(model: model, close: { dismiss() })
+                case .general:
+                    GeneralSettings(
+                        model: model, address: $address, problem: $problem, save: isChanged ? { save() } : nil,
+                        leave: leave)
                 case .entries: EntrySettings(model: model)
                 case .location: LocationSettings(model: model)
+                case .siri: SiriSettings(settings: model.settings)
                 }
             }
         }
         .tint(.moss)
+        .interactiveDismissDisabled(isChanged)
+        .onChange(of: isChanged, initial: true) { model.hasUnsavedAddress = isChanged }
+        .onDisappear { model.hasUnsavedAddress = false }
+    }
+
+    private var isChanged: Bool { !address.isEmpty && (try? ServerAddress(address)) != model.settings.address }
+
+    private func save() {
+        do {
+            let new = try ServerAddress(address)
+            leave { await model.use(new) }
+        } catch {
+            problem = error.message
+            path = [.general]
+        }
+    }
+
+    private func leave(_ work: @escaping () async -> Void) {
+        Task {
+            guard !model.isLeaving else { return }
+            await work()
+            dismiss()
+        }
     }
 
     private func state(_ section: SettingsSection) -> String {
         let access = model.settings.access
         return switch section {
-        case .general: ""
+        case .general: isChanged ? "Not saved" : ""
         case .entries: access.calendar || access.reminders ? "On" : "Off"
         case .location: access.location ? "On" : "Off"
+        case .siri: model.settings.shortcuts ? "On" : "Off"
         }
     }
 
@@ -70,6 +120,7 @@ struct SettingsView: View {
         case .general: if case .held = model.device.state { true } else { false }
         case .entries: EntryKind.allCases.contains { access.isOn($0) && !model.allowed.entries.contains($0) }
         case .location: access.location && !model.allowed.location
+        case .siri: false
         }
     }
 }
@@ -103,21 +154,22 @@ struct WelcomeView: View {
 
 private struct GeneralSettings: View {
     let model: AppModel
-    let close: () -> Void
-    @State private var text = ""
-    @State private var problem: String?
+    @Binding var address: String
+    @Binding var problem: String?
+    /// Nil while there is no new address.
+    let save: (() -> Void)?
+    /// Does the work and closes the settings.
+    let leave: (@escaping () async -> Void) -> Void
     @State private var asksLogout = false
 
     var body: some View {
         Form {
-            AddressSection(text: $text, problem: $problem, save: isChanged ? { save() } : nil)
+            SettingsNote("Which pebble this \(UIDevice.current.model) belongs to.")
+            AddressSection(text: $address, problem: $problem, save: save)
             connection
             account
         }
-        .settingsLook(
-            "General", note: "Which pebble this \(UIDevice.current.model) belongs to.", isBusy: model.isLeaving
-        )
-        .task { text = model.settings.address?.url.absoluteString ?? "" }
+        .settingsLook("General", isBusy: model.isLeaving)
     }
 
     private var connection: some View {
@@ -130,10 +182,8 @@ private struct GeneralSettings: View {
             if case .held = model.device.state {
                 Button("Connect again", action: model.device.connectAgain)
             }
-            Button("Reload pebble") {
-                model.page.reload()
-                close()
-            }
+            // With a new address it is not clear which pebble is meant.
+            Button("Reload pebble") { leave { model.page.reload() } }.disabled(save != nil)
         } footer: {
             Text("The connection is for what you switch on here, such as the calendar.")
         }
@@ -156,24 +206,6 @@ private struct GeneralSettings: View {
         .listRowBackground(Color.card)
     }
 
-    private var isChanged: Bool { text != model.settings.address?.url.absoluteString }
-
-    private func save() {
-        do {
-            let address = try ServerAddress(text)
-            leave { await model.use(address) }
-        } catch {
-            problem = error.message
-        }
-    }
-
-    private func leave(_ work: @escaping () async -> Void) {
-        Task {
-            guard !model.isLeaving else { return }
-            await work()
-            close()
-        }
-    }
 }
 
 private struct AddressSection: View {
@@ -199,7 +231,7 @@ private struct AddressSection: View {
                 .onSubmit(test)
                 .onChange(of: text) { (problem, isGood) = (nil, false) }
                 .accessibilityIdentifier("address")
-            if let save { Button("Save", action: save).disabled(text.isEmpty) }
+            if let save { Button("Save", action: save) }
             Button(action: test) {
                 HStack {
                     Text("Test connection")
@@ -251,6 +283,7 @@ private struct EntrySettings: View {
 
     var body: some View {
         Form {
+            SettingsNote("Pebble sees only what you pick, and only while this app is open.")
             entries(.event)
             entries(.reminder)
             if settings.access.hasEntries {
@@ -270,9 +303,7 @@ private struct EntrySettings: View {
                 .listRowBackground(Color.card)
             }
         }
-        .settingsLook(
-            "Calendar and reminders", note: "Pebble sees only what you pick, and only while this app is open."
-        )
+        .settingsLook("Calendar and reminders")
         .task(id: model.allowed) { await loadLists() }
     }
 
@@ -336,6 +367,7 @@ private struct LocationSettings: View {
 
     var body: some View {
         Form {
+            SettingsNote("Only while the app is in front.")
             Section {
                 SettingsSwitch("Let pebble use your location", note: "For places near you.", isOn: isOn)
                 if settings.access.location {
@@ -349,12 +381,13 @@ private struct LocationSettings: View {
                 }
             } footer: {
                 Text(
-                    "What pebble learns stays in the chat, for everyone who can read it. You see each use. "
+                    "Without “Exact position” pebble learns only the area. "
+                        + "What it learns stays in the chat, for everyone who can read it. You see each use. "
                         + "Apple is asked for places and for the name of the town.")
             }
             .listRowBackground(Color.card)
         }
-        .settingsLook("Location", note: "Only while the app is in front.")
+        .settingsLook("Location")
     }
 
     private var isOn: Binding<Bool> {
@@ -367,6 +400,27 @@ private struct LocationSettings: View {
                 model.permissionsChanged()
             }
         }
+    }
+}
+
+private struct SiriSettings: View {
+    @Bindable var settings: Settings
+
+    var body: some View {
+        Form {
+            SettingsNote("Also in Spotlight and for the Action button.")
+            Section {
+                SettingsSwitch(
+                    "Let Siri and Shortcuts use pebble", note: "“Ask pebble”, “New chat” and “Voice mode”.",
+                    isOn: $settings.shortcuts)
+            } footer: {
+                Text(
+                    "Siri hears the question and the answer. Approvals are only in pebble itself, and what pebble asks you about follows your setting there."
+                )
+            }
+            .listRowBackground(Color.card)
+        }
+        .settingsLook("Siri and Shortcuts")
     }
 }
 

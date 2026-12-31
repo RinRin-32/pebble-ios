@@ -21,23 +21,29 @@ extension Color {
 }
 
 extension View {
-    /// Title, colours and, if there is one, a line that says what the page is for.
-    func settingsLook(_ title: String, note: String? = nil, isBusy: Bool = false) -> some View {
+    func settingsLook(_ title: String, isBusy: Bool = false) -> some View {
         scrollContentBackground(.hidden)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if let note {
-                    Text(note).font(.subheadline).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 32).padding(.vertical, 8)
-                        .background(Color.page)
-                }
-            }
             .background(Color.page)
             .disabled(isBusy)
             .interactiveDismissDisabled(isBusy)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { if isBusy { ProgressView() } }
+    }
+}
+
+/// The first part of a page: what it is for. It scrolls away with the rest.
+struct SettingsNote: View {
+    private let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Section {
+            Text(text).font(.subheadline).foregroundStyle(.secondary)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        }
+        .listSectionSpacing(.compact)
     }
 }
 

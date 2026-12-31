@@ -12,6 +12,14 @@ final class Settings {
             if access.isReduced(from: oldValue) { accessReduced() }
         }
     }
+    /// Siri, Shortcuts, Spotlight and the Action button.
+    var shortcuts: Bool {
+        didSet {
+            defaults.set(shortcuts, forKey: "shortcuts")
+            if !shortcuts { shortcutsOff() }
+        }
+    }
+    @ObservationIgnored var shortcutsOff: () -> Void = {}
     @ObservationIgnored var accessReduced: () -> Void = {}
     /// Made on first run. It names this phone to pebble and says nothing else.
     let deviceID: String
@@ -28,6 +36,7 @@ final class Settings {
             listIDs: Set(defaults.stringArray(forKey: "listIDs") ?? []),
             location: defaults.bool(forKey: "location"),
             exactLocation: defaults.bool(forKey: "exactLocation"))
+        shortcuts = defaults.bool(forKey: "shortcuts")
         if let id = defaults.string(forKey: "deviceID") {
             deviceID = id
         } else {
@@ -39,7 +48,10 @@ final class Settings {
     /// The switches were set for one server, so another one starts with all off.
     func use(_ new: ServerAddress) {
         guard new != address else { return }
-        if address != nil { access = Access() }
+        if address != nil {
+            access = Access()
+            shortcuts = false
+        }
         address = new
         defaults.set(new.url.absoluteString, forKey: "address")
     }

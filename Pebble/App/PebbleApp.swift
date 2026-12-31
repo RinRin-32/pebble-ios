@@ -1,14 +1,15 @@
+import AppIntents
 import SwiftUI
 import UIKit
 
 @main
 struct PebbleApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var model = AppModel()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
+            let model = AppModel.main
             RootView(model: model)
                 .onChange(of: phase, initial: true) { model.phaseChanged(phase) }
                 .onReceive(NotificationCenter.default.publisher(for: .openSettings)) { _ in
@@ -109,8 +110,16 @@ extension Notification.Name {
     static let openSettings = Notification.Name("openSettings")
 }
 
-/// Only for "Settings" in the menu of the app's icon.
+/// Gives the shortcuts their model, and opens "Settings" from the menu of the app's icon.
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
+    ) -> Bool {
+        let model = AppModel.main
+        AppDependencyManager.shared.add(dependency: model)
+        return true
+    }
+
     func application(
         _ application: UIApplication, configurationForConnecting session: UISceneSession,
         options: UIScene.ConnectionOptions

@@ -13,7 +13,10 @@ Calendar and Reminders.
   app's icon.
 - Location, off at first: places near you with Apple Maps. Only the area, unless you
   switch on "Exact position", and only while the app is in front.
-- pebble reaches all this only while the app is open.
+- Siri, Shortcuts, Spotlight and the Action button, off at first: "Ask pebble", "New
+  chat" and "Voice mode". Approvals stay in pebble itself.
+- pebble reaches your calendar, reminders and location only while the app is open
+  and in front.
 
 ## Build
 

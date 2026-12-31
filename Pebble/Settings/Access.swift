@@ -20,4 +20,9 @@ struct Access: Equatable, Sendable {
     var hasEntries: Bool { calendar || reminders }
 }
 
-enum EntryKind: Sendable, CaseIterable { case event, reminder }
+enum EntryKind: Sendable, CaseIterable {
+    case event, reminder
+
+    /// For a sentence to the person.
+    var yours: String { self == .event ? "your calendar" : "your reminders" }
+}

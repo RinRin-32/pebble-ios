@@ -30,3 +30,11 @@
    microphone, and removes the login once more. If iOS does not answer, the app
    says that it could not log out and uses the login no longer. At the next start
    an old login is removed before anything else.
+9. Siri and shortcuts are off until switched on. They work only with the phone
+   itself unlocked, and never answer an approval: a chat that needs one opens in the
+   app. A question ends when the phone locks, on a logout, with a new address and
+   when they are switched off.
+10. Calendar, reminders and location are given only while the app is open and in
+    front. A change that is being saved is finished. For a question of Siri the app
+    connects also from behind, so that pebble can ask, but refuses everything: Siri
+    says what pebble needs and offers to open the app.

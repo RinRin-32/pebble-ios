@@ -207,6 +207,98 @@ import WebKit
         #expect(!preferences.isFraudulentWebsiteWarningEnabled)
     }
 
+    /// pebble's own page, as far as the shortcuts use it.
+    private static let shell = """
+        <body><div id="login-overlay" style="display:none"></div>
+        <div id="home-coord-composer-mount"><button class="composer-voice-btn" hidden></button></div>
+        <script>
+          window.did = [];
+          document.querySelector(".composer-voice-btn").onclick = () => did.push("voice");
+          window.start = () => {
+            window.TS_APP = { newChat: () => did.push("new") };
+            window.TS_SHELL = { panes: { openPane: (kind, id, at) => did.push([kind, id, at.nodeId].join()) } };
+          };
+        </script></body>
+        """
+
+    private func did(_ page: PebblePage) async throws -> String? {
+        try await page.view.evaluateJavaScript("did.join(' ')") as? String
+    }
+
+    @Test(.timeLimit(.minutes(1))) func shortcutsWaitForPebble() async throws {
+        let page = try await page(Self.shell)
+        page.perform(.open(Chat(id: "c'1", node: "n")))
+        #expect(try await did(page) == "")
+        _ = try await page.view.evaluateJavaScript("start(); 1")
+        while try await did(page) == "" { await Task.yield() }
+        #expect(try await did(page) == "interactive,c'1,n")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func voiceModeStartsOnceWhenItIsThere() async throws {
+        let page = try await page(Self.shell)
+        page.perform(.voice)
+        page.perform(.voice)
+        _ = try await page.view.evaluateJavaScript("start(); 1")
+        while try await did(page) == "" { await Task.yield() }
+        _ = try await page.view.evaluateJavaScript("document.querySelector('.composer-voice-btn').hidden = false; 1")
+        while try await did(page) == "new" { await Task.yield() }
+        #expect(try await did(page) == "new voice")
+    }
+
+    /// Also when voice mode already waits in the page.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aNewerActionReplacesVoiceMode(waits: Bool) async throws {
+        let page = try await page(Self.shell)
+        page.perform(.voice)
+        while waits, try await page.view.evaluateJavaScript("window.pebbleAppAction ?? 0") as? Int != 1 {
+            await Task.yield()
+        }
+        page.perform(.open(Chat(id: "c", node: "n")))
+        _ = try await page.view.evaluateJavaScript(
+            "document.querySelector('.composer-voice-btn').hidden = false; start(); 1")
+        while try await did(page) == "" { await Task.yield() }
+        #expect(try await did(page) == "interactive,c,n")
+    }
+
+    /// Asleep too long, or logged out while it waits for the button.
+    @Test(.timeLimit(.minutes(1)), arguments: [(0, ""), (60_000, "new")])
+    func voiceModeDoesNotStartLate(milliseconds: Int, before: String) async throws {
+        let page = try await page(Self.shell)
+        _ = try await page.view.evaluateJavaScript(
+            """
+            start();
+            TS_APP.newChat = () => {
+              did.push("new");
+              document.getElementById("login-overlay").style.display = "";
+              document.querySelector(".composer-voice-btn").hidden = false;
+            };
+            1
+            """)
+        let done = try await page.view.callAsyncJavaScript(
+            PebblePage.actionScript,
+            arguments: ["action": "voice", "id": "", "node": "", "number": 1, "milliseconds": milliseconds],
+            contentWorld: .page)
+        #expect(done as? Bool == false)
+        #expect(try await did(page) == before)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func shortcutsNeedTheirSwitchAndALogin() async throws {
+        let (defaults, name) = testDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = Settings(defaults: defaults)
+        let model = AppModel(settings: settings)
+        func problem() async -> AskProblem? {
+            do { _ = try await model.ask("x") } catch { return error as? AskProblem }
+            return nil
+        }
+        #expect(await problem() == .switchedOff)
+        #expect(throws: AskProblem.switchedOff) { try model.openFromShortcut(.voice) }
+        settings.shortcuts = true
+        #expect(await problem() == .noAddress)
+        settings.use(try ServerAddress("https://nobody.example.com"))
+        #expect(await problem() == .loggedOut)
+    }
+
     @Test func requestsAreNotRedirected() async {
         let url = URL(string: "https://pebble.example.com")!
         let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: nil)!

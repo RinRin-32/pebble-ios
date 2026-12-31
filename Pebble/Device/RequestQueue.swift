@@ -20,6 +20,8 @@ final class RequestQueue {
         self.reply = reply
     }
 
+    var isRunning: Bool { running != nil }
+
     func add(_ request: DeviceRequest) {
         waiting.append(request)
         if running == nil { runNext() }
