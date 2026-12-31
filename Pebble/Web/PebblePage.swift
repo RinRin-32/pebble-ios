@@ -1,0 +1,329 @@
+import AVFoundation
+import Observation
+import UIKit
+import WebKit
+import os
+
+/// Pebble's own web UI and what the app adds to it.
+@MainActor @Observable
+final class PebblePage: NSObject {
+    /// A page pebble opened in a new window, shown on top.
+    struct Popup: Identifiable {
+        let view: WKWebView
+        var id: ObjectIdentifier { ObjectIdentifier(view) }
+    }
+    struct SavedFile: Identifiable {
+        let url: URL
+        var id: URL { url }
+    }
+
+    private(set) var problem: ConnectionCheck?
+    /// False while pebble's own menu, where "App settings" is, cannot be used.
+    private(set) var hasMenu = true
+    /// "light", "dark", or empty to follow iOS.
+    private(set) var theme = ""
+    var popup: Popup?
+    var savedFile: SavedFile?
+
+    @ObservationIgnored let view: WKWebView
+    @ObservationIgnored var openSettings: () -> Void = {}
+    /// The login cookie came, went or was renewed.
+    @ObservationIgnored var loginChanged: () -> Void = {}
+    @ObservationIgnored private var address: ServerAddress?
+    @ObservationIgnored private var rules: [ObjectIdentifier: NavigationRules] = [:]
+    @ObservationIgnored private var lastLogin: String?
+    @ObservationIgnored private var microphone: NSKeyValueObservation?
+    @ObservationIgnored private var downloads: [ObjectIdentifier: URL] = [:]
+    private static let world = WKContentWorld.world(name: "pebble-app")
+
+    override init() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.applicationNameForUserAgent = "pebble-ios/\(Bundle.main.version)"
+        config.allowsInlineMediaPlayback = true
+        // Voice mode speaks some time after the tap that started it.
+        config.mediaTypesRequiringUserActionForPlayback = []
+        view = WKWebView(frame: .zero, configuration: config)
+        super.init()
+
+        let source = try! String(
+            contentsOf: Bundle.main.url(forResource: "page", withExtension: "js")!, encoding: .utf8)
+        config.userContentController.addUserScript(
+            WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Self.world))
+        config.userContentController.add(self, contentWorld: Self.world, name: "pebbleApp")
+        config.websiteDataStore.httpCookieStore.add(self)
+
+        prepare(view)
+        // Pebble places itself around the notch, the keyboard and the home bar.
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.scrollView.bounces = false
+        view.isOpaque = false
+        view.backgroundColor = UIColor(named: "Background")
+        // The page asks for this itself, but only newer iOS versions allow it in apps.
+        microphone = view.observe(\.microphoneCaptureState) { view, _ in
+            MainActor.assumeIsolated {
+                UIApplication.shared.isIdleTimerDisabled = view.microphoneCaptureState == .active
+            }
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
+    }
+
+    private func prepare(_ view: WKWebView) {
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        view.allowsLinkPreview = false
+        #if DEBUG
+            view.isInspectable = true
+        #endif
+    }
+
+    // MARK: Loading
+
+    func load(_ address: ServerAddress) {
+        trust(address)
+        view.load(URLRequest(url: address.url))
+    }
+
+    /// From now on this address is pebble, and no other.
+    func trust(_ address: ServerAddress) {
+        self.address = address
+        rules = [ObjectIdentifier(view): NavigationRules(address: address)]
+        problem = nil
+        hasMenu = true
+    }
+
+    func reload() {
+        if let address { load(address) }
+    }
+
+    /// Removes the login and everything else pebble's pages stored here.
+    func forget() async {
+        view.stopLoading()
+        let store = view.configuration.websiteDataStore
+        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        await readLogin()
+    }
+
+    /// The app is in front again, or a call ended.
+    func wake() {
+        if problem != nil { return reload() }
+        // Voice mode starts its audio again on this event, and streams that
+        // are still open ignore it.
+        view.evaluateJavaScript(
+            "document.hidden || document.dispatchEvent(new Event('visibilitychange'))", in: nil, in: Self.world)
+    }
+
+    @objc nonisolated private func interrupted(_ note: Notification) {
+        let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        guard type == AVAudioSession.InterruptionType.ended.rawValue else { return }
+        Task { @MainActor in wake() }
+    }
+
+    // MARK: Login
+
+    /// The `Cookie` header for `address`: pebble's login and nothing else.
+    func login(for address: ServerAddress) async -> String? {
+        let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+        return cookies.first(where: address.isLogin).map { "\($0.name)=\($0.value)" }
+    }
+
+    private func readLogin() async {
+        guard let address else { return }
+        let login = await login(for: address)
+        guard login != lastLogin else { return }
+        lastLogin = login
+        loginChanged()
+    }
+
+    private func isPebble(_ frame: WKFrameInfo) -> Bool {
+        let origin = frame.securityOrigin
+        return frame.isMainFrame
+            && address?.contains(scheme: origin.protocol, host: origin.host, port: origin.port) == true
+    }
+
+    private func fail(_ error: any Error) {
+        let error = error as NSError
+        // Cancelled by a newer load, or turned into a download.
+        if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
+        if error.domain == "WebKitErrorDomain" && error.code == 102 { return }
+        guard let address else { return }
+        problem = ConnectionCheck(error, address: address, tailscaleOn: Tailscale.isOn)
+    }
+}
+
+extension PebblePage: WKHTTPCookieStoreObserver {
+    func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        Task { await readLogin() }
+    }
+}
+
+extension PebblePage: WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.webView === view, isPebble(message.frameInfo), let body = message.body as? [String: Any]
+        else { return }
+        if body["settings"] as? Bool == true { openSettings() }
+        if let menu = body["menu"] as? Bool { hasMenu = menu }
+        if let theme = body["theme"] as? String { self.theme = theme }
+    }
+}
+
+extension PebblePage: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard let address else { return .cancel }
+        let url = action.request.url
+        let decision = rules[ObjectIdentifier(webView), default: NavigationRules(address: address)].decide(
+            url, mainFrame: action.targetFrame?.isMainFrame ?? true, clicked: action.navigationType == .linkActivated)
+        switch decision {
+        case .allow: return action.shouldPerformDownload ? .download : .allow
+        case .openOutside:
+            if let url { _ = await UIApplication.shared.open(url) }
+            return .cancel
+        case .cancel: return .cancel
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async
+        -> WKNavigationResponsePolicy
+    {
+        let http = response.response as? HTTPURLResponse
+        if response.isForMainFrame, webView === view, let http, (500...599).contains(http.statusCode) {
+            problem = .serverDown
+            return .cancel
+        }
+        let isFile = http?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment")
+        return isFile == true || !response.canShowMIMEType ? .download : .allow
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === view else { return }
+        // Another site during a login: only the app's own button leads back.
+        if address?.contains(webView.url) != true { hasMenu = false }
+    }
+
+    func webView(
+        _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error
+    ) {
+        if webView === view { fail(error) }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        if webView === view { fail(error) }
+    }
+
+    /// iOS took the page's memory, usually in the background.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if webView === view { reload() } else { popup = nil }
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+}
+
+extension PebblePage: WKUIDelegate {
+    func webView(
+        _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+        for action: WKNavigationAction, windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        guard let address, let url = action.request.url else { return nil }
+        guard address.contains(url) else {
+            var rules = NavigationRules(address: address)
+            if rules.decide(url, mainFrame: true, clicked: true) == .openOutside { UIApplication.shared.open(url) }
+            return nil
+        }
+        let new = WKWebView(frame: .zero, configuration: configuration)
+        prepare(new)
+        rules[ObjectIdentifier(new)] = NavigationRules(address: address)
+        popup = Popup(view: new)
+        return new
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        if popup?.view === webView { popup = nil }
+    }
+
+    /// Microphone and camera for pebble's own page only. iOS still asks once.
+    func webView(
+        _ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+        initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType
+    ) async -> WKPermissionDecision {
+        webView === view && isPebble(frame) ? .grant : .deny
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo
+    ) async {
+        guard isPebble(frame) else { return }
+        _ = await ask(webView, message, cancel: false)
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo
+    ) async -> Bool {
+        guard isPebble(frame) else { return false }
+        return await ask(webView, message) != nil
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo
+    ) async -> String? {
+        guard isPebble(frame) else { return nil }
+        return await ask(webView, prompt, text: defaultText ?? "")
+    }
+
+    /// Nil means Cancel, or that nothing could be shown.
+    private func ask(_ webView: WKWebView, _ message: String, cancel: Bool = true, text: String? = nil) async -> String?
+    {
+        guard var top = webView.window?.rootViewController else { return nil }
+        while let next = top.presentedViewController { top = next }
+        // UIKit would drop the question, and the page would wait for ever.
+        guard !top.isBeingDismissed, !(top is UIAlertController) else { return nil }
+        return await withCheckedContinuation { continuation in
+            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+            if let text { alert.addTextField { $0.text = text } }
+            if cancel {
+                alert.addAction(
+                    UIAlertAction(title: "Cancel", style: .cancel) { _ in continuation.resume(returning: nil) })
+            }
+            alert.addAction(
+                UIAlertAction(title: "OK", style: .default) { [weak alert] _ in
+                    continuation.resume(returning: alert?.textFields?.first?.text ?? "")
+                })
+            top.present(alert, animated: true)
+        }
+    }
+}
+
+extension PebblePage: WKDownloadDelegate {
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async
+        -> URL?
+    {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Downloads/\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = (suggestedFilename as NSString).lastPathComponent
+        let file = folder.appending(path: name.isEmpty ? "file" : name)
+        downloads[ObjectIdentifier(download)] = file
+        return file
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        savedFile = downloads.removeValue(forKey: ObjectIdentifier(download)).map(SavedFile.init)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        downloads[ObjectIdentifier(download)] = nil
+    }
+
+    /// Downloads do not leave pebble either.
+    func download(
+        _ download: WKDownload, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+    ) async -> WKDownload.RedirectPolicy {
+        address?.contains(request.url) == true ? .allow : .cancel
+    }
+}

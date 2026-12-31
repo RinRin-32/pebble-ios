@@ -1,0 +1,208 @@
+import XCTest
+
+/// The whole app against `tools/fake_pebble.py`, which has to be running.
+@MainActor
+final class AppTests: XCTestCase {
+    private let app = XCUIApplication()
+    private let server = URL(string: "http://localhost:8765")!
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        app.resetAuthorizationStatus(for: .calendar)
+        app.resetAuthorizationStatus(for: .reminders)
+        // Simulators keep logins, also when the app is deleted.
+        _ = try await post("fake/reset", [:])
+    }
+
+    func testFirstRunAndThePage() {
+        app.launchArguments = ["-address", ""]
+        app.launch()
+        // First run: the address, with a message for what is wrong.
+        let address = app.textFields["address"]
+        XCTAssert(address.waitForExistence(timeout: 10))
+        address.tap()
+        address.typeText("http://example.com")
+        app.buttons["Test connection"].tap()
+        XCTAssert(app.staticTexts["The address has to start with https://."].waitForExistence(timeout: 5))
+        address.clear()
+        address.typeText("http://localhost:1")
+        app.buttons["Test connection"].tap()
+        XCTAssert(result.waitForExistence(timeout: 15))
+        XCTAssert(result.label.contains("does not answer"), result.label)
+        address.clear()
+        address.typeText(server.absoluteString)
+        app.buttons["Test connection"].tap()
+        XCTAssert(app.staticTexts["Connected. This is a pebble."].waitForExistence(timeout: 10))
+        app.buttons["Open"].tap()
+
+        // Logged out, pebble's menu is covered: the app's own button is there.
+        let web = app.webViews.firstMatch
+        XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 15))
+        XCTAssert(app.buttons.matching(identifier: "App settings").firstMatch.waitForExistence(timeout: 5))
+        logIn()
+
+        // What the page may do.
+        web.buttons["Ask me"].tap()
+        app.alerts.buttons["OK"].tap()
+        XCTAssert(web.staticTexts["Said yes"].waitForExistence(timeout: 5))
+        // The microphone is for pebble's own page, not for a frame of another site.
+        XCTAssert(web.staticTexts["Frame microphone: NotAllowedError"].waitForExistence(timeout: 10))
+        web.links["New window"].tap()
+        XCTAssert(app.staticTexts["In a new window"].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        web.buttons["Save a file"].tap()
+        XCTAssert(app.otherElements["ActivityListView"].waitForExistence(timeout: 10))
+        attach("share")
+    }
+
+    func testCalendar() async throws {
+        app.launchArguments = ["-address", server.absoluteString]
+        app.launch()
+        logIn()
+        let web = app.webViews.firstMatch
+
+        // Calendar: off, then on with one calendar, first for reading only.
+        web.buttons["App settings"].tap()
+        let calendar = app.switches["Calendar"]
+        XCTAssert(calendar.waitForExistence(timeout: 5))
+        XCTAssertEqual(calendar.value as? String, "0")
+        calendar.flip()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = springboard.alerts.buttons["Allow Full Access"]
+        if allow.waitForExistence(timeout: 10) { allow.tap() }
+        XCTAssert(app.switches.element(boundBy: 1).waitForExistence(timeout: 10))
+        attach("settings")
+
+        var lists = try await ask("calendar_list")
+        XCTAssertEqual(data(lists)["calendars"] as? [[String: String]], [], "nothing is picked yet")
+        // The simulator's own calendar has the same name as the switch above it.
+        app.switches.matching(identifier: "Calendar").element(boundBy: 1).flip()
+        lists = try await ask("calendar_list")
+        let found = try XCTUnwrap(data(lists)["calendars"] as? [[String: Any]])
+        XCTAssertEqual(found.count, 1)
+        let id = try XCTUnwrap(found[0]["id"] as? String)
+
+        var event: [String: Any] = [
+            "calendar_id": id, "title": "Pebble test", "start": "2027-03-01T10:00:00Z", "end": "2027-03-01T11:00:00Z",
+        ]
+        var answer = try await ask("calendar_create", event)
+        XCTAssertEqual(code(answer), "denied")
+        app.swipeUp()
+        app.switches["Let pebble make changes"].flip()
+        answer = try await ask("calendar_create", event)
+        var made = try XCTUnwrap(data(answer)["event"] as? [String: Any], "\(answer)")
+
+        event = ["id": made["id"]!, "expect": ["title": "Other", "start": made["start"]!]]
+        answer = try await ask("calendar_delete", event)
+        XCTAssertEqual(code(answer), "stale")
+        event = [
+            "id": made["id"]!, "expect": ["title": "Pebble test", "start": made["start"]!], "start": "2027-03-02",
+        ]
+        answer = try await ask("calendar_update", event)
+        XCTAssertEqual(code(answer), "failed", "a day needs an end that is a day")
+        event["end"] = "2027-03-03"
+        answer = try await ask("calendar_update", event)
+        made = try XCTUnwrap(data(answer)["event"] as? [String: Any], "\(answer)")
+        XCTAssertEqual(made["end"] as? String, "2027-03-03")
+        XCTAssertEqual(made["all_day"] as? Bool, true)
+        let day = try await ask("calendar_events", ["start": "2027-03-03", "end": "2027-03-03", "query": "pebble"])
+        XCTAssertEqual((data(day)["events"] as? [Any])?.count, 1)
+        event = ["id": made["id"]!, "expect": ["title": "Pebble test", "start": "2027-03-02"]]
+        answer = try await ask("calendar_delete", event)
+        XCTAssertEqual(answer["ok"] as? Bool, true)
+        answer = try await ask("calendar_delete", event)
+        XCTAssertEqual(code(answer), "stale")
+
+        // The connection comes back by itself, and after the background.
+        _ = try await post("fake/drop", [:])
+        answer = try await ask("calendar_list")
+        XCTAssertEqual(answer["ok"] as? Bool, true)
+        goHome()
+        app.activate()
+        answer = try await ask("calendar_list")
+        XCTAssertEqual(answer["ok"] as? Bool, true)
+
+        // Disconnected in pebble: it stays so until the person connects again.
+        _ = try await post("fake/drop", ["code": 4003])
+        app.swipeUp()
+        app.buttons["Connect again"].tap()
+        answer = try await ask("calendar_list")
+        XCTAssertEqual(answer["ok"] as? Bool, true)
+
+        // Logging out ends it.
+        app.swipeUp()
+        app.buttons["Log out"].firstMatch.tap()
+        XCTAssert(app.staticTexts["Log out of pebble on this device?"].waitForExistence(timeout: 5))
+        let buttons = app.buttons.matching(identifier: "Log out").allElementsBoundByIndex
+        try XCTUnwrap(buttons.first { $0.isHittable }).tap()
+        XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 15))
+        answer = try await ask("calendar_list")
+        XCTAssertEqual(answer["error"] as? String, "no device")
+    }
+
+    /// The login survives a new start of the app, and other sites open outside.
+    func testStaysLoggedIn() async throws {
+        app.launchArguments = ["-address", server.absoluteString]
+        app.launch()
+        let web = app.webViews.firstMatch
+        logIn()
+        goHome()  // WebKit writes the login to disk now at the latest
+        app.terminate()
+        app.launch()
+        XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
+
+        web.links["Other site"].tap()
+        XCTAssert(
+            XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").wait(for: .runningForeground, timeout: 15))
+    }
+
+    // MARK: Helpers
+
+    private var result: XCUIElement { app.staticTexts["result"] }
+
+    private func logIn() {
+        let web = app.webViews.firstMatch
+        XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 20))
+        web.buttons["Log in"].tap()
+        XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 10))
+    }
+
+    private func goHome() {
+        XCUIDevice.shared.press(.home)
+        XCTAssert(XCUIApplication(bundleIdentifier: "com.apple.springboard").wait(for: .runningForeground, timeout: 10))
+    }
+
+    private func attach(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func ask(_ action: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
+        try await post("fake/request", ["action": action, "params": params])
+    }
+
+    private func post(_ path: String, _ body: [String: Any]) async throws -> [String: Any] {
+        var request = URLRequest(url: server.appending(path: path))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, _) = try await URLSession.shared.data(for: request)
+        return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+    }
+
+    private func data(_ answer: [String: Any]) -> [String: Any] { answer["data"] as? [String: Any] ?? [:] }
+    private func code(_ answer: [String: Any]) -> String? { (answer["error"] as? [String: Any])?["code"] as? String }
+}
+
+extension XCUIElement {
+    fileprivate func clear() {
+        tap()
+        typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 60))
+    }
+
+    /// The switch itself is at the end of its row; the middle of a row does nothing.
+    fileprivate func flip() {
+        coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    }
+}

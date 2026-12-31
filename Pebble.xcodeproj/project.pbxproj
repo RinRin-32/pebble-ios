@@ -1,0 +1,445 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		B16961D2610315626F9589E1 /* pkgfile */ = {
+			isa = PBXBuildFile;
+			productRef = B40D81D985945B7BB3254488 /* PebbleProtocol */;
+		};
+		90FB79DECFC156790831B9EF /* Pebble.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Pebble.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		8D6386C56A05F7B80B04ED87 /* Pebble folder */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Pebble;
+			sourceTree = "<group>";
+		};
+		1F1890AE62F0B6646D26D786 /* PebbleTests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = PebbleTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		61E8DA5371B4886EC5155742 /* PebbleTests folder */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PebbleTests;
+			sourceTree = "<group>";
+		};
+		2EAD589E9EE015B10C2DC329 /* PebbleUITests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = PebbleUITests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		282BD0AAFC297B291A1563A9 /* PebbleUITests folder */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PebbleUITests;
+			sourceTree = "<group>";
+		};
+		825A5FE32F935694B832D7E2 /* Pebble.xcconfig */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xcconfig;
+			path = Config/Pebble.xcconfig;
+			sourceTree = SOURCE_ROOT;
+		};
+		51570F093954B65F706F7C19 /* Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Config/Info.plist;
+			sourceTree = SOURCE_ROOT;
+		};
+		068F80C7519D0528FB08E821 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				90FB79DECFC156790831B9EF /* Pebble.app */,
+				1F1890AE62F0B6646D26D786 /* PebbleTests.xctest */,
+				2EAD589E9EE015B10C2DC329 /* PebbleUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A02C83A7DBD96295BEAEFB72 /* Main */ = {
+			isa = PBXGroup;
+			children = (
+				8D6386C56A05F7B80B04ED87 /* Pebble folder */,
+				61E8DA5371B4886EC5155742 /* PebbleTests folder */,
+				282BD0AAFC297B291A1563A9 /* PebbleUITests folder */,
+				825A5FE32F935694B832D7E2 /* Pebble.xcconfig */,
+				51570F093954B65F706F7C19 /* Info.plist */,
+				068F80C7519D0528FB08E821 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AF176FD5C12F45AEB5153FC8 /* Pebble sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F925DCFD208E62FA0CE25F3F /* Pebble frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B16961D2610315626F9589E1 /* pkgfile */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		81B315BEDFB4D03CC8C9D8FD /* Pebble resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BB91605D5583181D1013CCAB /* Pebble */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 91A6C019F119A3EB8E9E78E9 /* Pebble configs */;
+			buildPhases = (
+				AF176FD5C12F45AEB5153FC8 /* Pebble sources */,
+				F925DCFD208E62FA0CE25F3F /* Pebble frameworks */,
+				81B315BEDFB4D03CC8C9D8FD /* Pebble resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				8D6386C56A05F7B80B04ED87 /* Pebble folder */,
+			);
+			name = Pebble;
+			packageProductDependencies = (
+				B40D81D985945B7BB3254488 /* PebbleProtocol */,
+			);
+			productName = Pebble;
+			productReference = 90FB79DECFC156790831B9EF /* Pebble.app */;
+			productType = "com.apple.product-type.application";
+		};
+		933677E513FBF903490CFCFA /* Pebble Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_FILE = Config/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.rinrin32.pebble.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				INFOPLIST_KEY_CFBundleDisplayName = pebble;
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Lets pebble see and change the calendars you pick in Settings.";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Lets pebble see and change the reminder lists you pick in Settings.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "For talking to pebble in voice mode.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "For photos you send, and for showing things to pebble in voice mode.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "For saving pictures from a chat.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+			};
+			name = Debug;
+		};
+		58F9F31D129DD3FF5A39BB1C /* Pebble Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				INFOPLIST_FILE = Config/Info.plist;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.rinrin32.pebble.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				INFOPLIST_KEY_CFBundleDisplayName = pebble;
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Lets pebble see and change the calendars you pick in Settings.";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Lets pebble see and change the reminder lists you pick in Settings.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "For talking to pebble in voice mode.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "For photos you send, and for showing things to pebble in voice mode.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "For saving pictures from a chat.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+			};
+			name = Release;
+		};
+		91A6C019F119A3EB8E9E78E9 /* Pebble configs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				933677E513FBF903490CFCFA /* Pebble Debug */,
+				58F9F31D129DD3FF5A39BB1C /* Pebble Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0CEEA3340358E86AE03ECC09 /* PebbleTests sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		99A94B3B017A7092E46F6406 /* PebbleTests frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6963C75F781CAF352D86D05A /* PebbleTests resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D8967545A0B6B7E073C39B63 /* PebbleTests proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9E727FDD3AEC8274F4668544 /* Project */;
+			proxyType = 1;
+			remoteGlobalIDString = BB91605D5583181D1013CCAB;
+			remoteInfo = Pebble;
+		};
+		D45FC99E06553A0D161D8F0E /* PebbleTests dependency */ = {
+			isa = PBXTargetDependency;
+			target = BB91605D5583181D1013CCAB /* Pebble */;
+			targetProxy = D8967545A0B6B7E073C39B63 /* PebbleTests proxy */;
+		};
+		2230711CC26C8E4966F27787 /* PebbleTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1B32841BCD790719FC81D28A /* PebbleTests configs */;
+			buildPhases = (
+				0CEEA3340358E86AE03ECC09 /* PebbleTests sources */,
+				99A94B3B017A7092E46F6406 /* PebbleTests frameworks */,
+				6963C75F781CAF352D86D05A /* PebbleTests resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D45FC99E06553A0D161D8F0E /* PebbleTests dependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				61E8DA5371B4886EC5155742 /* PebbleTests folder */,
+			);
+			name = PebbleTests;
+			packageProductDependencies = (
+			);
+			productName = PebbleTests;
+			productReference = 1F1890AE62F0B6646D26D786 /* PebbleTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		79D0A677E89698B94E7B2FBA /* PebbleTests Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.rinrin32.pebble.ios.PebbleTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pebble.app/Pebble";
+			};
+			name = Debug;
+		};
+		B8DBBD5C7112938F4B256A29 /* PebbleTests Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.rinrin32.pebble.ios.PebbleTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pebble.app/Pebble";
+			};
+			name = Release;
+		};
+		1B32841BCD790719FC81D28A /* PebbleTests configs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				79D0A677E89698B94E7B2FBA /* PebbleTests Debug */,
+				B8DBBD5C7112938F4B256A29 /* PebbleTests Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DDFCFA5F9D0B002474569DB5 /* PebbleUITests sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		314F792EBE0D4BFA26E027D3 /* PebbleUITests frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9B0E2DC63F039AD486A5439D /* PebbleUITests resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2A2BD1273A4B260C0CB2972A /* PebbleUITests proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9E727FDD3AEC8274F4668544 /* Project */;
+			proxyType = 1;
+			remoteGlobalIDString = BB91605D5583181D1013CCAB;
+			remoteInfo = Pebble;
+		};
+		22CD84532A4C3757768928B6 /* PebbleUITests dependency */ = {
+			isa = PBXTargetDependency;
+			target = BB91605D5583181D1013CCAB /* Pebble */;
+			targetProxy = 2A2BD1273A4B260C0CB2972A /* PebbleUITests proxy */;
+		};
+		57750D4FFDD499DE4C31BF8D /* PebbleUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 157C167B825167B85B72F5A7 /* PebbleUITests configs */;
+			buildPhases = (
+				DDFCFA5F9D0B002474569DB5 /* PebbleUITests sources */,
+				314F792EBE0D4BFA26E027D3 /* PebbleUITests frameworks */,
+				9B0E2DC63F039AD486A5439D /* PebbleUITests resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				22CD84532A4C3757768928B6 /* PebbleUITests dependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				282BD0AAFC297B291A1563A9 /* PebbleUITests folder */,
+			);
+			name = PebbleUITests;
+			packageProductDependencies = (
+			);
+			productName = PebbleUITests;
+			productReference = 2EAD589E9EE015B10C2DC329 /* PebbleUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		9D9778102CF23B7BDAA4B3CF /* PebbleUITests Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.rinrin32.pebble.ios.PebbleUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = Pebble;
+			};
+			name = Debug;
+		};
+		317476FCEED3CB2FF70F1760 /* PebbleUITests Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.rinrin32.pebble.ios.PebbleUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = Pebble;
+			};
+			name = Release;
+		};
+		157C167B825167B85B72F5A7 /* PebbleUITests configs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9D9778102CF23B7BDAA4B3CF /* PebbleUITests Debug */,
+				317476FCEED3CB2FF70F1760 /* PebbleUITests Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5D36D7AEAF201AF9D81525AE /* Project Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 825A5FE32F935694B832D7E2 /* Pebble.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		A196B3EE0E67863AFF947CA9 /* Project Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 825A5FE32F935694B832D7E2 /* Pebble.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		E7D8C15342A7B3E12A004AB2 /* Project configs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5D36D7AEAF201AF9D81525AE /* Project Debug */,
+				A196B3EE0E67863AFF947CA9 /* Project Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		286A4BB67CEA62E2EB2842E4 /* pebble-macos */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/RinRin-32/pebble-macos.git";
+			requirement = {
+				kind = revision;
+				revision = de3bb18d45d2e938c09348401c6bca3f321e09c6;
+			};
+		};
+		B40D81D985945B7BB3254488 /* PebbleProtocol */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 286A4BB67CEA62E2EB2842E4 /* pebble-macos */;
+			productName = PebbleProtocol;
+		};
+		9E727FDD3AEC8274F4668544 /* Project */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					2230711CC26C8E4966F27787 = { TestTargetID = BB91605D5583181D1013CCAB; };
+					57750D4FFDD499DE4C31BF8D = { TestTargetID = BB91605D5583181D1013CCAB; };
+				};
+			};
+			buildConfigurationList = E7D8C15342A7B3E12A004AB2 /* Project configs */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A02C83A7DBD96295BEAEFB72 /* Main */;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				286A4BB67CEA62E2EB2842E4 /* pebble-macos */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 068F80C7519D0528FB08E821 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BB91605D5583181D1013CCAB /* Pebble */,
+				2230711CC26C8E4966F27787 /* PebbleTests */,
+				57750D4FFDD499DE4C31BF8D /* PebbleUITests */,
+			);
+		};
+	};
+	rootObject = 9E727FDD3AEC8274F4668544 /* Project */;
+}

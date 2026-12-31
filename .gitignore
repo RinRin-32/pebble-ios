@@ -6,3 +6,5 @@ xcuserdata/
 *.p12
 *.mobileprovision
 Local.xcconfig
+__pycache__/
+*.xcresult

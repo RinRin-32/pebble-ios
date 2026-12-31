@@ -1,0 +1,14 @@
+{
+  "originHash" : "686a2bcf32705e805b51f43e89b1d3b6176ec0a6d85c67f27d483777710e491d",
+  "pins" : [
+    {
+      "identity" : "pebble-macos",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/RinRin-32/pebble-macos.git",
+      "state" : {
+        "revision" : "de3bb18d45d2e938c09348401c6bca3f321e09c6"
+      }
+    }
+  ],
+  "version" : 3
+}
