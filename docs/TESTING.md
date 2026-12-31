@@ -18,13 +18,13 @@ xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
 
 | Rule in SAFETY.md | Tests |
 |---|---|
-| 1 off until switched on, only picked lists | `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `startsClosedAndRemembers`, `anotherServerStartsClosed`, `testCalendar` |
-| 2 approved entry, reading only | `changesOnlyWhatWasApproved`, `readingOnlyRefusesEveryChange`, `refusesWhatIsNotOurs` |
+| 1 off until switched on, only picked lists | `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `nothingPickedIsNotAll`, `anUnknownCalendarIsNotAll`, `aLongTextHidesNothing`, `startsClosedAndRemembers`, `anotherServerStartsClosed`, `testCalendar` |
+| 2 approved entry, reading only | `changesOnlyWhatWasApproved`, `readingOnlyRefusesEveryChange`, `refusesWhatIsNotOurs`, `notesAndLocationAreCompared`, `theDayOfAReminderIsCompared`, `unknownParamsAreRefused`, `allDayAloneIsNotIgnored`, `alertsOnUpdate`, `theOccurrenceIsFoundByItsStart` |
 | 3 calendar text is data | pebble's side; the app passes it on and does not act on it |
 | 4 login and features for one address | `refuses`, `knowsItsOrigin`, `onlyItsOwnLoginCookie`, `requestsAreNotRedirected`, `otherSitesCannotUseTheApp`, `pagesCannotSeeTheAppsMessages`, `aNewAddressDoesNotGetTheOldLogin`, `windowsNeedATap`, `testFirstRunAndThePage` (microphone in a frame of another site) |
 | 5 logs | `logsHoldNoContent` |
-| 6 other people, one occurrence | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `onlyTheOneOccurrence` |
-| 7 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar` |
+| 6 other people, one occurrence | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `eventsWithOthersSaySo`, `anInvitationFromAMomentAgoCounts`, `onlyTheOneOccurrence` |
+| 7 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `aSavedChangeIsNotReportedAsStopped`, `whatMayBeSavedIsNeverNotDone`, `aSavedChangeIsAnsweredHoweverLong`, `aFailedChangeLeavesNothingBehind`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar` |
 
 ## By hand, on an iPhone
 

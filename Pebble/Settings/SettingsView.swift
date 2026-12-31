@@ -105,7 +105,9 @@ struct SettingsView: View {
             Toggle("Let pebble make changes", isOn: $settings.access.changes)
                 .onChange(of: settings.access.changes) { model.device.settingsChanged() }
         } footer: {
-            Text("Off: pebble can only read. On: pebble asks in the chat before each change.")
+            Text(
+                "Off: pebble can only read. On: pebble asks in the chat before each change. "
+                    + "Events with other people never change. In a calendar you share, the others see changes.")
         }
     }
 

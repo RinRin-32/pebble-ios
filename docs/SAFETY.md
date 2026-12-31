@@ -13,7 +13,11 @@
 5. Logs hold actions, not titles, notes or tokens.
 6. Events with other people in them are never changed or deleted: those people
    would get mail. Of a repeating event only the one occurrence is changed.
+   An event without guests in a calendar shared with others, such as a family
+   calendar, can be changed, always after asking. The others see it.
 7. Switching something off, or fewer calendars, stops a request that is running.
+   A change that may be saved is never reported as not done, also when iOS does
+   not say.
    Logging out closes the connection, removes the login, ends the page and its
    microphone, and removes the login once more. If iOS does not answer, the app
    says that it could not log out and uses the login no longer. At the next start

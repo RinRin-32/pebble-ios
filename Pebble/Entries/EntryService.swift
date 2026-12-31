@@ -9,16 +9,23 @@ struct EntryService: Sendable {
 
     static let maxDays = 62
     static let maxItems = 200
-    /// Long notes count too: an answer stays a reasonable size.
-    static let maxCharacters = 200_000
+    /// For the texts of one answer, in UTF-8.
+    static let maxBytes = 400_000
+    /// For each text. The next one is taken when the answer is still too large,
+    /// so a long invitation never hides other entries.
+    static let maxTextBytes = [10_000, 1_000, 400]
 
     func handle(_ request: DeviceRequest) async -> Result<JSONValue, DeviceError> {
         do {
             return .success(try await run(request.action, Params(request.params)))
         } catch let error as DeviceError {
             return .failure(error)
+        } catch is CancellationError {
+            // Noticed only before saving.
+            return .failure(DeviceError(.failed, "Ended before anything was changed."))
         } catch {
-            return .failure(DeviceError(.failed, "iOS could not do this."))
+            return .failure(
+                request.action.acts ? .maybeSaved : DeviceError(.failed, "iOS could not do this."))
         }
     }
 
@@ -28,36 +35,46 @@ struct EntryService: Sendable {
         }
         let access = await access()
         guard access.isOn(kind) else {
-            throw DeviceError(.off, "\(kind.name) access is switched off in the pebble app.")
+            throw DeviceError.off(kind.name)
         }
         guard await store.hasAccess(kind) else {
-            throw DeviceError(.permission, "iOS does not let the pebble app use \(kind.name).")
+            throw DeviceError.noPermission(kind.name)
         }
         if action.acts, !access.changes {
             throw DeviceError(.denied, "The pebble app is set to reading only.")
         }
+        // Dropping one could report a change as done that never was.
+        if let extra = params.names.subtracting(action.entryParams).sorted().first {
+            throw bad("\(action.rawValue) has no \(extra).")
+        }
+        let expect = Params(params.json["expect"] ?? [:])
+        if let extra = expect.names.subtracting(action.expectParams).sorted().first {
+            throw bad("\(action.rawValue) has no expect.\(extra).")
+        }
         let lists = await store.lists(kind).filter { access.picked(kind).contains($0.id) }
 
         switch action {
-        case .calendarList: return ["calendars": .array(lists.map(\.json))]
-        case .reminderLists: return ["lists": .array(lists.map(\.json))]
+        case .calendarList: return ["calendars": .array(shortened(lists.map(\.json)))]
+        case .reminderLists: return ["lists": .array(shortened(lists.map(\.json)))]
         case .calendarEvents: return try await events(params, lists)
         case .reminderItems: return try await reminders(params, lists)
 
         case .calendarCreate:
             let event = try params.newEvent()
             try mustWrite(event.calendarID, lists)
-            let alert = try params.int("alert_minutes")
-            if let alert, !(0...40_320).contains(alert) { throw bad("alert_minutes has to be 0 to 40320.") }
-            return ["event": try await store.create(event, alertMinutes: alert).json]
+            let alert = try params.alertMinutes()
+            return ["event": one(try await store.create(event, alertMinutes: alert).json)]
 
         case .calendarUpdate:
             let (id, expect, change) = (try params.need("id"), try params.expectedEvent(), try params.eventChange())
-            let event = try await store.updateEvent(id) { event in
+            let alert: AlertChange =
+                params.names.contains("alert_minutes")
+                ? try params.alertMinutes().map { .minutesBefore($0) } ?? .remove : .keep
+            let event = try await store.updateEvent(id, alert: alert) { event in
                 try mustMatch(event, expect, lists)
                 return try change.applied(to: event)
             }
-            return ["event": event.json]
+            return ["event": one(event.json)]
 
         case .calendarDelete:
             let (id, expect) = (try params.need("id"), try params.expectedEvent())
@@ -69,20 +86,23 @@ struct EntryService: Sendable {
                 listID: try params.need("list_id"), title: try params.need("title"), due: try params.when("due"),
                 notes: try params.string("notes"))
             try mustWrite(reminder.listID, lists)
-            return ["item": try await store.create(reminder).json]
+            return ["item": one(try await store.create(reminder).json)]
 
         case .reminderComplete:
             let (id, title) = (try params.need("id"), try params.expected("title"))
+            let due = try params.expectedDue()
             guard let done = try params.bool("done") else { throw bad("done is missing.") }
             let item = try await store.updateReminder(id) { reminder in
                 guard lists.contains(where: { $0.id == reminder.listID }) else { throw DeviceError.gone }
-                guard reminder.title == title else { throw DeviceError.changed }
+                guard reminder.title == title, due == nil || due == .some(reminder.due) else {
+                    throw DeviceError.changed
+                }
                 try mustWrite(reminder.listID, lists)
                 var reminder = reminder
                 reminder.done = done
                 return reminder
             }
-            return ["item": item.json]
+            return ["item": one(item.json)]
 
         default: throw DeviceError(.unsupported, "This device cannot do that.")
         }
@@ -125,19 +145,29 @@ struct EntryService: Sendable {
     }
 
     private func limited(_ key: String, _ items: [JSONValue]) -> JSONValue {
-        var characters = 0
-        let kept = items.prefix(Self.maxItems).prefix {
-            characters += ($0["title"]?.string?.count ?? 0) + ($0["notes"]?.string?.count ?? 0)
-            return characters <= Self.maxCharacters
-        }
-        return [key: .array(Array(kept)), "more": .bool(kept.count < items.count)]
+        [key: .array(shortened(Array(items.prefix(Self.maxItems)))), "more": .bool(items.count > Self.maxItems)]
     }
+
+    private func shortened(_ items: [JSONValue]) -> [JSONValue] {
+        var short = items
+        for limit in Self.maxTextBytes {
+            short = items.map { $0.shortened(to: limit) }
+            if short.reduce(0, { $0 + $1.textBytes }) <= Self.maxBytes { break }
+        }
+        return short
+    }
+
+    /// A saved change always gets its answer, however long the entry is.
+    private func one(_ item: JSONValue) -> JSONValue { item.shortened(to: Self.maxTextBytes[0]) }
 
     // MARK: Changing
 
-    private func mustMatch(_ event: Event, _ expect: (title: String, start: When), _ lists: [EntryList]) throws {
+    private func mustMatch(_ event: Event, _ expect: ExpectedEvent, _ lists: [EntryList]) throws {
         guard lists.contains(where: { $0.id == event.calendarID }) else { throw DeviceError.gone }
-        guard event.title == expect.title, event.start == expect.start else { throw DeviceError.changed }
+        guard event.title == expect.title, event.start == expect.start,
+            expect.notes == nil || expect.notes == event.notes ?? "",
+            expect.location == nil || expect.location == event.location ?? ""
+        else { throw DeviceError.changed }
         try mustWrite(event.calendarID, lists)
         if event.hasOthers {
             throw DeviceError(.denied, "Other people are in this event and would get mail. Change it in Calendar.")
@@ -152,7 +182,13 @@ struct EntryService: Sendable {
     private var unknownList: DeviceError { bad("There is no such calendar or list.") }
 }
 
-private func bad(_ message: String) -> DeviceError { DeviceError(.failed, message) }
+/// What the person saw. No notes or location: they were not shown, so they are not compared.
+struct ExpectedEvent: Sendable {
+    var title: String
+    var start: When
+    var notes: String?
+    var location: String?
+}
 
 /// The fields of `calendar_update` that are to change.
 struct EventChange: Sendable {
@@ -161,6 +197,7 @@ struct EventChange: Sendable {
     var end: When?
     var location: String?
     var notes: String?
+    var allDay: Bool?
 
     func applied(to old: Event) throws -> Event {
         var event = old
@@ -174,6 +211,8 @@ struct EventChange: Sendable {
             event.end = end
         }
         try event.checkTimes()
+        // Also when it comes alone: it would be reported as done.
+        try event.check(allDay: allDay)
         return event
     }
 
@@ -198,12 +237,22 @@ extension Event {
         guard start.date() <= end.date() else { throw bad("end is before start.") }
     }
 
+    fileprivate func check(allDay: Bool?) throws {
+        if let allDay, allDay != start.isDay {
+            throw bad(
+                allDay
+                    ? "For an all-day event give start and end as dates without a time."
+                    : "For an event with a time give start and end with a time and an offset.")
+        }
+    }
+
     var json: JSONValue {
         .object(
             [
                 "id": .string(id), "calendar_id": .string(calendarID), "title": .string(title),
                 "start": .string(start.text()), "end": .string(end.text()), "all_day": .bool(start.isDay),
-                "repeats": .bool(repeats), "location": location.map(JSONValue.string),
+                "repeats": .bool(repeats), "others": hasOthers ? .bool(true) : nil,
+                "location": location.map(JSONValue.string),
                 "notes": notes.map(JSONValue.string),
             ].compactMapValues { $0 })
     }
@@ -228,6 +277,25 @@ extension EntryKind {
 }
 
 extension Action {
+    fileprivate var expectParams: Set<String> {
+        self == .reminderComplete ? ["title", "due"] : ["title", "start", "notes", "location"]
+    }
+
+    fileprivate var entryParams: Set<String> {
+        switch self {
+        case .calendarEvents: ["start", "end", "calendar_id", "query"]
+        case .calendarCreate:
+            ["calendar_id", "title", "start", "end", "all_day", "location", "notes", "alert_minutes"]
+        case .calendarUpdate:
+            ["id", "expect", "title", "start", "end", "all_day", "location", "notes", "alert_minutes"]
+        case .calendarDelete: ["id", "expect"]
+        case .reminderItems: ["list_id", "done"]
+        case .reminderCreate: ["list_id", "title", "due", "notes"]
+        case .reminderComplete: ["id", "expect", "done"]
+        default: []
+        }
+    }
+
     var entryKind: EntryKind? {
         switch self {
         case .calendarList, .calendarEvents, .calendarCreate, .calendarUpdate, .calendarDelete: .event
@@ -237,41 +305,11 @@ extension Action {
     }
 }
 
-extension JSONValue: @retroactive ExpressibleByUnicodeScalarLiteral {}
-extension JSONValue: @retroactive ExpressibleByExtendedGraphemeClusterLiteral {}
-extension JSONValue: @retroactive ExpressibleByStringLiteral {
-    public init(stringLiteral value: String) { self = .string(value) }
-}
-extension JSONValue: @retroactive ExpressibleByDictionaryLiteral {
-    public init(dictionaryLiteral elements: (String, JSONValue)...) {
-        self = .object(Dictionary(elements) { $1 })
-    }
-}
-
-/// Reads params strictly: a field of the wrong type is an error, not a missing one.
-private struct Params {
-    let json: JSONValue
-    init(_ json: JSONValue) { self.json = json }
-
-    func value<T>(_ key: String, _ read: (JSONValue) -> T?) throws -> T? {
-        guard let value = json[key], value != .null else { return nil }
-        guard let result = read(value) else { throw bad("\(key) is not valid.") }
-        return result
-    }
-
-    func string(_ key: String) throws -> String? { try value(key, \.string) }
-    func bool(_ key: String) throws -> Bool? { try value(key, \.bool) }
-    func int(_ key: String) throws -> Int? { try value(key, \.int) }
-    func when(_ key: String) throws -> When? { try value(key) { $0.string.flatMap { When($0) } } }
-
-    func need(_ key: String) throws -> String {
-        guard let text = try string(key), !text.isEmpty else { throw bad("\(key) is missing.") }
-        return text
-    }
-
-    func needWhen(_ key: String) throws -> When {
-        guard let when = try when(key) else { throw bad("\(key) is missing.") }
-        return when
+extension Params {
+    func alertMinutes() throws -> Int? {
+        let minutes = try int("alert_minutes")
+        if let minutes, !(0...40_320).contains(minutes) { throw bad("alert_minutes has to be 0 to 40320.") }
+        return minutes
     }
 
     /// The person approved something with this title, so it has to be there,
@@ -281,9 +319,13 @@ private struct Params {
         return text
     }
 
-    func expectedEvent() throws -> (title: String, start: When) {
+    func expectedEvent() throws -> ExpectedEvent {
         guard let start = When(try expected("start")) else { throw bad("expect.start is not valid.") }
-        return (try expected("title"), start)
+        let expect = Params(json["expect"] ?? [:])
+        return ExpectedEvent(
+            title: try expected("title"), start: start,
+            notes: expect.names.contains("notes") ? try expected("notes") : nil,
+            location: expect.names.contains("location") ? try expected("location") : nil)
     }
 
     func newEvent() throws -> Event {
@@ -291,22 +333,49 @@ private struct Params {
             calendarID: try need("calendar_id"), title: try need("title"), start: try needWhen("start"),
             end: try needWhen("end"), location: try string("location"), notes: try string("notes"))
         try event.checkTimes()
-        try checkAllDay(event.start)
+        try event.check(allDay: bool("all_day"))
         return event
     }
 
     func eventChange() throws -> EventChange {
         let change = EventChange(
             title: try string("title"), start: try when("start"), end: try when("end"),
-            location: try string("location"), notes: try string("notes"))
+            location: try string("location"), notes: try string("notes"), allDay: try bool("all_day"))
         if change.title?.isEmpty == true { throw bad("title is empty.") }
-        if let when = change.start ?? change.end { try checkAllDay(when) }
         return change
     }
 
-    private func checkAllDay(_ when: When) throws {
-        if let allDay = try bool("all_day"), allDay != when.isDay {
-            throw bad(allDay ? "All-day events use dates without a time." : "Events with a time need an offset.")
+    /// Nil: not sent, so not compared. `.some(nil)`: there was none.
+    func expectedDue() throws -> When?? {
+        guard Params(json["expect"] ?? [:]).names.contains("due") else { return nil }
+        let text = try expected("due")
+        if text.isEmpty { return .some(nil) }
+        guard let due = When(text) else { throw bad("expect.due is not valid.") }
+        return due
+    }
+}
+
+extension JSONValue {
+    /// The texts other people can write. Ids stay whole.
+    private static let texts = ["title", "location", "notes", "name"]
+
+    fileprivate var textBytes: Int { Self.texts.reduce(0) { $0 + (self[$1]?.string?.utf8.count ?? 0) } }
+
+    fileprivate func shortened(to bytes: Int) -> JSONValue {
+        guard case .object(var fields) = self else { return self }
+        for key in Self.texts {
+            if let text = fields[key]?.string { fields[key] = .string(text.shortened(to: bytes)) }
         }
+        return .object(fields)
+    }
+}
+
+extension String {
+    /// Between two scalars, not characters: one character can be of any length.
+    fileprivate func shortened(to bytes: Int) -> String {
+        guard utf8.count > bytes else { return self }
+        var end = utf8.index(startIndex, offsetBy: bytes)
+        while end.samePosition(in: unicodeScalars) == nil { end = utf8.index(before: end) }
+        return String(unicodeScalars[..<end]) + "… (shortened)"
     }
 }

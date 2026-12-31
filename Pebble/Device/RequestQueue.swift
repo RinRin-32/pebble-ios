@@ -10,6 +10,7 @@ final class RequestQueue {
     private var waiting: [DeviceRequest] = []
     private var running: (request: DeviceRequest, work: Task<Answer, Never>)?
     private var answered = false
+    private var refused = false
 
     init(
         handle: @escaping @Sendable (DeviceRequest) async -> Answer,
@@ -31,9 +32,10 @@ final class RequestQueue {
     }
 
     /// Stops the running request and says why. Waiting ones are checked when their turn comes.
+    /// A change may be saved already, so its answer waits until that is known.
     func refuseRunning() {
         guard let running else { return }
-        answer(running.request, .failure(.reduced))
+        if running.request.action.acts { refused = true } else { answer(running.request, .failure(.reduced)) }
         running.work.cancel()
     }
 
@@ -56,7 +58,7 @@ final class RequestQueue {
         }
         let work = Task { [handle] in await handle(request) }
         running = (request, work)
-        answered = false
+        (answered, refused) = (false, false)
         let clock = Task {
             guard (try? await Task.sleep(until: request.deadline, clock: .continuous)) != nil else { return }
             answer(request, .failure(.timeout))
@@ -65,7 +67,11 @@ final class RequestQueue {
         Task {
             let result = await work.value
             clock.cancel()
-            answer(request, result)
+            if refused, case .failure(let error) = result, error.code != .timeout {
+                answer(request, .failure(.reduced))
+            } else {
+                answer(request, result)
+            }
             running = nil
             runNext()
         }
