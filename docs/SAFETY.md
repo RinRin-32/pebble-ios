@@ -14,4 +14,7 @@
 6. Events with other people in them are never changed or deleted: those people
    would get mail. Of a repeating event only the one occurrence is changed.
 7. Switching something off, or fewer calendars, stops a request that is running.
-   Logging out ends the page, its microphone and the connection first.
+   Logging out closes the connection, removes the login, ends the page and its
+   microphone, and removes the login once more. If iOS does not answer, the app
+   says that it could not log out and uses the login no longer. At the next start
+   an old login is removed before anything else.

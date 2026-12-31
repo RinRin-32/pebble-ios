@@ -40,9 +40,16 @@ struct RootView: View {
         ZStack(alignment: .topTrailing) {
             Color("Background").ignoresSafeArea()
             WebView(view: model.page.view)
+                .id(ObjectIdentifier(model.page.view))
                 .ignoresSafeArea()
                 .sheet(item: $page.popup, content: popup)
-            if let problem = model.page.problem {
+            if model.page.couldNotLogOut {
+                ContentUnavailableView(
+                    "Could not log out", systemImage: "exclamationmark.triangle",
+                    description: Text("Close pebble and open it again.")
+                )
+                .background(Color("Background"))
+            } else if let problem = model.page.problem {
                 ProblemView(problem: problem, retry: model.page.reload) { model.showsSettings = true }
             } else if !model.page.hasMenu {
                 Button("App settings", systemImage: "gearshape") { model.showsSettings = true }

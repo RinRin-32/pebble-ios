@@ -25,7 +25,10 @@ final class PebblePage: NSObject {
     var popup: Popup?
     var savedFile: SavedFile?
 
-    @ObservationIgnored let view: WKWebView
+    /// Logging out did not work, so nothing may use the login that is still there.
+    private(set) var couldNotLogOut = false
+    /// Another one after a logout from a page that hung.
+    private(set) var view: WKWebView
     @ObservationIgnored var openSettings: () -> Void = {}
     /// The login cookie came, went or was renewed.
     @ObservationIgnored var loginChanged: () -> Void = {}
@@ -33,14 +36,31 @@ final class PebblePage: NSObject {
     @ObservationIgnored private var address: ServerAddress?
     @ObservationIgnored private var rules: [ObjectIdentifier: NavigationRules] = [:]
     @ObservationIgnored private var lastLogin: String?
-    @ObservationIgnored private var isForgetting = false
+    @ObservationIgnored private var isForgetting: Bool
+    @ObservationIgnored private let data: any WebData
+    @ObservationIgnored private let limit: Limit
+    @ObservationIgnored private let removal: LoginRemoval
     @ObservationIgnored private var microphone: NSKeyValueObservation?
     @ObservationIgnored private var downloads: [ObjectIdentifier: URL] = [:]
     private static let downloadFolder = FileManager.default.temporaryDirectory.appending(path: "Downloads")
     private static let log = Logger(subsystem: "io.github.rinrin32.pebble.ios", category: "page")
     private static let world = WKContentWorld.world(name: "pebble-app")
 
-    override init() {
+    init(defaults: UserDefaults = .standard, data: any WebData = WebKitData(), limit: Limit = Limit()) {
+        (self.data, self.limit) = (data, limit)
+        removal = LoginRemoval(data: data, limit: limit, defaults: defaults)
+        isForgetting = removal.isPending
+        view = Self.newView()
+        super.init()
+        // What an earlier run saved was shared or dropped by now.
+        try? FileManager.default.removeItem(at: Self.downloadFolder)
+        view.configuration.websiteDataStore.httpCookieStore.add(self)
+        use(view)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
+    }
+
+    private static func newView() -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.applicationNameForUserAgent = "pebble-ios/\(Bundle.main.version)"
@@ -49,18 +69,15 @@ final class PebblePage: NSObject {
         config.preferences.isFraudulentWebsiteWarningEnabled = false
         // Voice mode speaks some time after the tap that started it.
         config.mediaTypesRequiringUserActionForPlayback = []
-        view = WKWebView(frame: .zero, configuration: config)
-        super.init()
-        // What an earlier run saved was shared or dropped by now.
-        try? FileManager.default.removeItem(at: Self.downloadFolder)
-
         let source = try! String(
             contentsOf: Bundle.main.url(forResource: "page", withExtension: "js")!, encoding: .utf8)
         config.userContentController.addUserScript(
-            WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Self.world))
-        config.userContentController.add(self, contentWorld: Self.world, name: "pebbleApp")
-        config.websiteDataStore.httpCookieStore.add(self)
+            WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world))
+        return WKWebView(frame: .zero, configuration: config)
+    }
 
+    private func use(_ view: WKWebView) {
+        view.configuration.userContentController.add(self, contentWorld: Self.world, name: "pebbleApp")
         prepare(view)
         // Pebble places itself around the notch, the keyboard and the home bar.
         view.scrollView.contentInsetAdjustmentBehavior = .never
@@ -73,8 +90,16 @@ final class PebblePage: NSObject {
                 UIApplication.shared.isIdleTimerDisabled = view.microphoneCaptureState == .active
             }
         }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
+    }
+
+    /// A page that hangs would stay on the screen, so it goes together with its view.
+    private func replaceView() {
+        view.configuration.userContentController.removeAllScriptMessageHandlers()
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        view = Self.newView()
+        use(view)
+        UIApplication.shared.isIdleTimerDisabled = false
     }
 
     private func prepare(_ view: WKWebView) {
@@ -89,6 +114,7 @@ final class PebblePage: NSObject {
     // MARK: Loading
 
     func load(_ address: ServerAddress) {
+        guard !couldNotLogOut else { return }
         trust(address)
         view.load(URLRequest(url: address.url))
     }
@@ -106,63 +132,48 @@ final class PebblePage: NSObject {
         if let address { load(address) }
     }
 
-    /// Removes the login and everything else pebble's pages stored here.
-    func forget() async {
-        isForgetting = true
-        // The pages end first: they could renew the login while it is removed.
-        if let popup { await end(popup.view) }
-        popup = nil
-        await end(view)
-        // The login first: the rest may take long.
-        await removeLogin()
-        let store = view.configuration.websiteDataStore
-        var types = WKWebsiteDataStore.allWebsiteDataTypes()
-        // Only browsers may remove this. Here it fails, and on iOS 27 it can block for minutes.
-        if #available(iOS 26, *) { types.remove(WKWebsiteDataTypeScreenTime) }
-        await atMost(.seconds(5), "Removing the data") { [types] in
-            await store.removeData(ofTypes: types, modifiedSince: .distantPast)
-        }
-        await removeLogin()
+    /// Whether an earlier logout still has to be finished. Until then there is no login.
+    var hasToFinishLogout: Bool { removal.isPending }
+
+    /// At the start, before the first page. False if WebKit does not answer.
+    func finishLogout() async -> Bool {
+        couldNotLogOut = await !removal.finishEarlier()
         isForgetting = false
-        await readLogin()
+        return !couldNotLogOut
     }
 
-    private func removeLogin() async {
-        guard let address else { return }
-        let cookies = view.configuration.websiteDataStore.httpCookieStore
-        for cookie in await cookies.allCookies() where address.isLogin(cookie) {
-            await cookies.deleteCookie(cookie)
-        }
+    /// Removes the login and everything else pebble's pages stored here. False if WebKit
+    /// does not answer: then the login may still be there, and the app does not use it.
+    func forget() async -> Bool {
+        guard let address else { return true }
+        isForgetting = true
+        defer { isForgetting = false }
+        couldNotLogOut = await !removal.begin(address)
+        // Also without an answer: the old chat and its microphone end.
+        if let popup { _ = await end(popup.view) }
+        popup = nil
+        if await !end(view) { replaceView() }
+        guard !couldNotLogOut else { return false }
+        _ = await limit.atMost(.seconds(5), "Removing the data") { [data] in await data.removeAll() }
+        await removal.finish(address)
+        lastLogin = nil
+        return true
     }
 
-    /// WebKit waits for an answer of every page, and a page that hangs gives none. The work
-    /// itself goes on after the limit.
-    private func atMost(_ limit: DispatchTimeInterval, _ name: String, _ work: @escaping @MainActor () async -> Void)
-        async
-    {
-        let (finished, end) = AsyncStream<Bool>.makeStream()
-        Task {
-            await work()
-            end.yield(true)
-        }
-        // Not `Task.sleep`: that waits for a free thread, and the system may have blocked them all.
-        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { end.yield(false) }
-        for await inTime in finished {
-            if !inTime { Self.log.error("\(name, privacy: .public) took too long, going on") }
-            break
-        }
-    }
-
-    /// Turns microphone and camera off and replaces the page with an empty one.
-    private func end(_ view: WKWebView) async {
-        await atMost(.seconds(2), "Ending microphone and camera") {
+    /// Turns microphone and camera off and replaces the page with an empty one. False if it hangs.
+    private func end(_ view: WKWebView) async -> Bool {
+        _ = await limit.atMost(.seconds(2), "Ending microphone and camera") {
             await view.setMicrophoneCaptureState(.none)
             await view.setCameraCaptureState(.none)
         }
         view.stopLoading()
         view.loadHTMLString("", baseURL: nil)
-        // At most five seconds, for a page that hangs.
-        for _ in 0..<250 where view.isLoading { try? await Task.sleep(for: .milliseconds(20)) }
+        let (loaded, done) = AsyncStream<Void>.makeStream()
+        let watch = view.observe(\.isLoading, options: .initial) { view, _ in
+            MainActor.assumeIsolated { if !view.isLoading { done.yield() } }
+        }
+        defer { watch.invalidate() }
+        return await limit.atMost(.seconds(5), "Ending the page") { for await _ in loaded { break } }
     }
 
     /// The app is in front again, or a call ended.
@@ -191,8 +202,10 @@ final class PebblePage: NSObject {
     }
 
     private func readLogin(for address: ServerAddress) async -> String? {
-        guard !isForgetting else { return nil }
-        let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+        guard !isForgetting, !couldNotLogOut else { return nil }
+        let cookies = await data.allCookies()
+        // Logging out may have begun while WebKit looked.
+        guard !isForgetting, !couldNotLogOut else { return nil }
         return cookies.first(where: address.isLogin).map { "\($0.name)=\($0.value)" }
     }
 

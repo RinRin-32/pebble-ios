@@ -138,6 +138,7 @@ class Handler(BaseHTTPRequestHandler):
         global device, login
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.path == "/v1/api/auth/login":
+            login = str(uuid.uuid4())  # a new one each time, as pebble does
             cookie = f"{COOKIE}={login}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400"
             self.answer({}, headers=[("Set-Cookie", cookie)])
         elif self.path == "/fake/request":

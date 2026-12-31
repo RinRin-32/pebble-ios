@@ -15,7 +15,7 @@ final class Settings {
     @ObservationIgnored var accessReduced: () -> Void = {}
     /// Made on first run. It names this phone to pebble and says nothing else.
     let deviceID: String
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults

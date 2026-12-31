@@ -63,9 +63,11 @@ struct ServerAddress: Equatable, Sendable {
         return parts.url!
     }
 
+    static let loginName = "turnstone_auth_console"
+
     /// Whether this cookie is pebble's login for exactly this host.
     func isLogin(_ cookie: HTTPCookie) -> Bool {
-        cookie.name == "turnstone_auth_console" && cookie.domain.lowercased() == host
+        cookie.name == Self.loginName && cookie.domain.lowercased() == host
             && (cookie.expiresDate ?? .distantFuture) > .now
     }
 

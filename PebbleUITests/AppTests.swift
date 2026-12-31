@@ -158,12 +158,7 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(answer["ok"] as? Bool, true)
         web.buttons["App settings"].tap()
         XCTAssert(calendar.waitForExistence(timeout: 5))
-        app.swipeUp()
-        app.buttons["Log out"].firstMatch.tap()
-        XCTAssert(app.staticTexts["Log out of pebble on this device?"].waitForExistence(timeout: 5))
-        let buttons = app.buttons.matching(identifier: "Log out").allElementsBoundByIndex
-        try XCTUnwrap(buttons.first { $0.isHittable }).tap()
-        XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 15))
+        try logOut()
         answer = try await ask("calendar_list")
         XCTAssertEqual(answer["error"] as? String, "no device")
     }
@@ -219,6 +214,27 @@ final class AppTests: XCTestCase {
             XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").wait(for: .runningForeground, timeout: 15))
     }
 
+    /// Closed right after a logout, the app must not find the old login again, and the
+    /// next one has to stay.
+    func testLogoutAndANewLoginSurviveARestart() throws {
+        app.launchArguments = ["-address", server.absoluteString]
+        app.launch()
+        let web = app.webViews.firstMatch
+        logIn()
+        web.buttons["App settings"].tap()
+        XCTAssert(app.switches.matching(identifier: "Calendar").firstMatch.waitForExistence(timeout: 5))
+        try logOut()
+        app.terminate()
+        app.launch()
+        logIn()
+        for _ in 1...2 {
+            goHome()
+            app.terminate()
+            app.launch()
+            XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
+        }
+    }
+
     // MARK: Helpers
 
     private var result: XCUIElement { app.staticTexts["result"] }
@@ -228,6 +244,16 @@ final class AppTests: XCTestCase {
         XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 20))
         web.buttons["Log in"].tap()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 10))
+    }
+
+    /// With the settings open.
+    private func logOut() throws {
+        app.swipeUp()
+        app.buttons["Log out"].firstMatch.tap()
+        XCTAssert(app.staticTexts["Log out of pebble on this device?"].waitForExistence(timeout: 5))
+        let buttons = app.buttons.matching(identifier: "Log out").allElementsBoundByIndex
+        try XCTUnwrap(buttons.first { $0.isHittable }).tap()
+        XCTAssert(app.webViews.firstMatch.staticTexts["Logged out"].waitForExistence(timeout: 30))
     }
 
     private func allow(_ button: String) {

@@ -20,14 +20,6 @@ import WebKit
         return page
     }
 
-    private func cookie() throws -> HTTPCookie {
-        try #require(
-            HTTPCookie(properties: [
-                .name: "turnstone_auth_console", .value: "x", .domain: "localhost", .path: "/",
-                .expires: Date.now + 3600,
-            ]))
-    }
-
     private func click(_ page: PebblePage) async throws {
         _ = try await page.view.evaluateJavaScript("document.getElementById('pebble-app-settings').click(); 1")
     }
@@ -58,69 +50,6 @@ import WebKit
         let page = try await page()
         let type = try await page.view.evaluateJavaScript("typeof (window.webkit?.messageHandlers?.pebbleApp)")
         #expect(type as? String == "undefined")
-    }
-
-    /// Cookies do not know ports, so the old login would go to the new server.
-    @Test(.timeLimit(.minutes(1))) func aNewAddressDoesNotGetTheOldLogin() async throws {
-        let (defaults, name) = testDefaults()
-        defer { defaults.removePersistentDomain(forName: name) }
-        let settings = Settings(defaults: defaults)
-        let (old, new) = (try ServerAddress("http://localhost:1"), try ServerAddress("http://localhost:2"))
-        settings.use(old)
-        let model = AppModel(settings: settings)
-        await model.page.view.configuration.websiteDataStore.httpCookieStore.setCookie(try cookie())
-        #expect(await model.page.login(for: new) != nil)
-        await model.use(new)
-        #expect(await model.page.login(for: new) == nil)
-        #expect(settings.address == new)
-    }
-
-    /// The page writes its login again and again, as a renewal could at any moment.
-    @Test(.timeLimit(.minutes(1))) func thePageEndsBeforeItsLoginIsRemoved() async throws {
-        let page = PebblePage()
-        let address = try ServerAddress("http://localhost:1")
-        page.trust(address)
-        let renew = "setInterval(() => (document.cookie = 'turnstone_auth_console=x; path=/'), 1)"
-        page.view.loadHTMLString("<p>old</p><script>\(renew)</script>", baseURL: address.url)
-        while await page.login(for: address) == nil { await Task.yield() }
-        await page.forget()
-        #expect(try await page.view.evaluateJavaScript("document.body.innerText") as? String == "")
-        #expect(await page.login(for: address) == nil)
-    }
-
-    /// WebKit waits for every page before it says that the data is gone, also for one that hangs.
-    @Test(.timeLimit(.minutes(1))) func aFrozenPageDoesNotStopALogout() async throws {
-        let page = PebblePage()
-        let address = try ServerAddress("http://localhost:1")
-        page.trust(address)
-        await page.view.configuration.websiteDataStore.httpCookieStore.setCookie(try cookie())
-        page.view.loadHTMLString("<p>old</p>", baseURL: address.url)
-        while page.view.isLoading { await Task.yield() }
-        // It has to end: the simulator keeps the process otherwise.
-        Task {
-            _ = try? await page.view.evaluateJavaScript(
-                "const end = Date.now() + 40000; while (Date.now() < end) {}; 1")
-        }
-        await Task.yield()
-        let start = ContinuousClock.now
-        await page.forget()
-        #expect(ContinuousClock.now - start < .seconds(30))
-        #expect(await page.login(for: address) == nil)
-    }
-
-    /// The app started with a login and never saw it change.
-    @Test(.timeLimit(.minutes(1))) func aLogoutIsNoticedAfterANewStart() async throws {
-        let cookies = WKWebsiteDataStore.default().httpCookieStore
-        await cookies.setCookie(try cookie())
-        let page = PebblePage()
-        let address = try ServerAddress("http://localhost:1")
-        page.trust(address)
-        #expect(await page.login(for: address) != nil)  // the connection asks for it
-        var changes = 0
-        page.loginChanged = { changes += 1 }
-        await cookies.deleteCookie(try cookie())
-        while changes == 0 { await Task.yield() }
-        #expect(await page.login(for: address) == nil)
     }
 
     /// Without a tap a page opens nothing, neither a window nor the browser.

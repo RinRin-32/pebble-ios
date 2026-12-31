@@ -5,14 +5,18 @@ import SwiftUI
 @MainActor @Observable
 final class AppModel {
     let settings: Settings
-    let page = PebblePage()
+    let page: PebblePage
     let store = EventKitStore()
     let device: DeviceConnection
     var showsSettings = false
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
 
-    init(settings: Settings = Settings()) {
+    /// Finishes a logout that the app was closed in.
+    @ObservationIgnored private(set) var starting: Task<Void, Never>?
+
+    init(settings: Settings = Settings(), data: any WebData = WebKitData(), limit: Limit = Limit()) {
         self.settings = settings
+        page = PebblePage(defaults: settings.defaults, data: data, limit: limit)
         let entries = EntryService(store: store) { await settings.access }
         device = DeviceConnection(
             settings: settings,
@@ -23,23 +27,33 @@ final class AppModel {
         page.openSettings = { [weak self] in self?.showsSettings = true }
         page.loginChanged = { [weak self] in self?.device.restart() }
         settings.accessReduced = { [weak self] in self?.device.accessReduced() }
+        if page.hasToFinishLogout {
+            starting = Task { if await page.finishLogout() { open() } }
+        } else {
+            open()
+        }
+    }
+
+    private func open() {
         if let address = settings.address { page.load(address) }
-        device.settingsChanged()
+        device.connectAgain()
     }
 
     /// Opens pebble at a new address. What the old one stored here is removed.
     func use(_ address: ServerAddress) async {
+        await starting?.value
         guard address != settings.address else { return }
         device.disconnect()
-        if settings.address != nil { await page.forget() }
+        if settings.address != nil, await !page.forget() { return }
         settings.use(address)
         page.load(address)
         device.connectAgain()
     }
 
     func logOut() async {
+        await starting?.value
         device.disconnect()
-        await page.forget()
+        guard await page.forget() else { return }
         page.reload()
         device.restart()
     }
