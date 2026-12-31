@@ -42,7 +42,7 @@ struct SettingsView: View {
                     NavigationLink(value: section) {
                         LabeledContent {
                             if needsAttention(section) {
-                                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color.warning)
+                                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
                                     .accessibilityLabel("Needs attention")
                             } else {
                                 Text(state(section))
@@ -51,10 +51,9 @@ struct SettingsView: View {
                             Label(section.rawValue, systemImage: section.symbol)
                         }
                     }
-                    .listRowBackground(Color.card)
                 }
             }
-            .settingsLook("Settings", isBusy: model.isLeaving)
+            .settingsPage("Settings", isBusy: model.isLeaving)
             .toolbar {
                 if !model.isLeaving {
                     Button("Done") { if isChanged { asksToSave = true } else { dismiss() } }
@@ -140,7 +139,7 @@ struct WelcomeView: View {
     var body: some View {
         NavigationStack {
             Form { AddressSection(text: $text, problem: $problem) }
-                .settingsLook("Welcome to pebble", isBusy: model.isLeaving)
+                .settingsPage("Welcome to pebble", isBusy: model.isLeaving)
                 .toolbar {
                     if !model.isLeaving { Button("Open", action: open).disabled(text.isEmpty) }
                 }
@@ -175,21 +174,16 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            SettingsNote("Which pebble this \(UIDevice.current.model) belongs to.")
             AddressSection(text: $address, problem: $problem, save: save)
             connection
             account
         }
-        .settingsLook("General", isBusy: model.isLeaving)
+        .settingsPage("General", isBusy: model.isLeaving)
     }
 
     private var connection: some View {
         Section {
-            SettingsRow("Connection", note: model.device.state.text) {
-                if model.device.state == .connected {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.moss).accessibilityHidden(true)
-                }
-            }
+            LabeledContent("Connection", value: model.device.state.text)
             if case .held = model.device.state {
                 Button("Connect again", action: model.device.connectAgain)
             }
@@ -198,7 +192,6 @@ private struct GeneralSettings: View {
         } footer: {
             Text("The connection is for what you switch on here, such as the calendar.")
         }
-        .listRowBackground(Color.card)
     }
 
     private var account: some View {
@@ -214,7 +207,6 @@ private struct GeneralSettings: View {
         } footer: {
             Text("Version \(Bundle.main.version)")
         }
-        .listRowBackground(Color.card)
     }
 
 }
@@ -252,19 +244,19 @@ private struct AddressSection: View {
             }
             .disabled(isTesting || text.isEmpty)
             if isGood || problem != nil {
-                Label(
-                    problem ?? ConnectionCheck.pebble.message,
-                    systemImage: isGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                )
-                .foregroundStyle(isGood ? Color.moss : Color.warning)
+                Label {
+                    Text(problem ?? ConnectionCheck.pebble.message)
+                } icon: {
+                    Image(systemName: isGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(isGood ? .green : .orange)
+                }
                 .accessibilityIdentifier("result")
             }
         } header: {
-            SettingsHeader("Address")
+            Text("Address")
         } footer: {
             Text("Usually its Tailscale name. Your login is sent only to this address.")
         }
-        .listRowBackground(Color.card)
     }
 
     private func test() {
@@ -294,49 +286,52 @@ private struct EntrySettings: View {
 
     var body: some View {
         Form {
-            SettingsNote("Pebble sees only what you pick, and only while this app is open.")
             entries(.event)
             entries(.reminder)
             if settings.access.hasEntries {
                 Section {
-                    SettingsSwitch(
-                        "Let pebble make changes", note: "It asks in the chat first. Off: it can only read.",
-                        isOn: $settings.access.changes
-                    )
+                    Toggle(isOn: $settings.access.changes) {
+                        Text("Let pebble make changes")
+                        Text("It asks in the chat first. Off: it can only read.")
+                    }
                     .onChange(of: settings.access.changes) { model.device.settingsChanged() }
                 } header: {
-                    SettingsHeader("Changes")
+                    Text("Changes")
                 } footer: {
                     Text(
                         "Events with other people in them are never changed or deleted. "
                             + "In a calendar you share, the others see changes.")
                 }
-                .listRowBackground(Color.card)
             }
         }
-        .settingsLook("Calendar and reminders")
+        .settingsPage("Calendar and reminders")
         .task(id: model.allowed) { await loadLists() }
     }
 
     private func entries(_ kind: EntryKind) -> some View {
         Section {
-            SettingsSwitch(
-                kind == .event ? "Let pebble see your calendar" : "Let pebble see your reminders",
-                note: kind == .event ? "Then pick the calendars." : "Then pick the lists.", isOn: isOn(kind))
+            Toggle(isOn: isOn(kind)) {
+                Text(kind == .event ? "Let pebble see your calendar" : "Let pebble see your reminders")
+                Text(kind == .event ? "Then pick the calendars." : "Then pick the lists.")
+            }
             if settings.access.isOn(kind) {
                 if model.allowed.entries.contains(kind) {
                     ForEach(lists[kind] ?? []) { list in
-                        SettingsSwitch(
-                            list.name, note: list.writable ? nil : "Can only be read", isOn: isPicked(kind, list.id))
+                        Toggle(isOn: isPicked(kind, list.id)) {
+                            // A name is not a key for a translation.
+                            Text(verbatim: list.name)
+                            if !list.writable { Text("Can only be read") }
+                        }
                     }
                 } else {
                     AllowInSettings(what: kind.name)
                 }
             }
         } header: {
-            SettingsHeader(kind.name)
+            Text(kind.name)
+        } footer: {
+            if kind == .event { Text("Pebble sees only what you pick, and only while this app is open.") }
         }
-        .listRowBackground(Color.card)
     }
 
     private func isOn(_ kind: EntryKind) -> Binding<Bool> {
@@ -378,14 +373,17 @@ private struct LocationSettings: View {
 
     var body: some View {
         Form {
-            SettingsNote("Only while the app is in front.")
             Section {
-                SettingsSwitch("Let pebble use your location", note: "For places near you.", isOn: isOn)
+                Toggle(isOn: isOn) {
+                    Text("Let pebble use your location")
+                    Text("For places near you, only while the app is in front.")
+                }
                 if settings.access.location {
                     if model.allowed.location {
-                        SettingsSwitch(
-                            "Exact position", note: "Off: pebble learns only the area.",
-                            isOn: $settings.access.exactLocation)
+                        Toggle(isOn: $settings.access.exactLocation) {
+                            Text("Exact position")
+                            Text("Off: pebble learns only the area.")
+                        }
                     } else {
                         AllowInSettings(what: "Location")
                     }
@@ -396,9 +394,8 @@ private struct LocationSettings: View {
                         + "What it learns stays in the chat, for everyone who can read it. You see each use. "
                         + "Apple is asked for places and for the name of the town.")
             }
-            .listRowBackground(Color.card)
         }
-        .settingsLook("Location")
+        .settingsPage("Location")
     }
 
     private var isOn: Binding<Bool> {
@@ -419,19 +416,18 @@ private struct SiriSettings: View {
 
     var body: some View {
         Form {
-            SettingsNote("Also in Spotlight and for the Action button.")
             Section {
-                SettingsSwitch(
-                    "Let Siri and Shortcuts use pebble", note: "“Ask pebble”, “New chat” and “Voice mode”.",
-                    isOn: $settings.shortcuts)
+                Toggle(isOn: $settings.shortcuts) {
+                    Text("Let Siri and Shortcuts use pebble")
+                    Text("“Ask pebble”, “New chat” and “Voice mode”.")
+                }
             } footer: {
                 Text(
-                    "Siri hears the question and the answer. Approvals are only in pebble itself, and what pebble asks you about follows your setting there."
+                    "Also in Spotlight and for the Action button. Siri hears the question and the answer. Approvals are only in pebble itself, and what pebble asks you about follows your setting there."
                 )
             }
-            .listRowBackground(Color.card)
         }
-        .settingsLook("Siri and Shortcuts")
+        .settingsPage("Siri and Shortcuts")
     }
 }
 
@@ -445,21 +441,58 @@ private struct SharingSettings: View {
 
     var body: some View {
         Form {
-            SettingsNote("Send pages, text, pictures and files from other apps to pebble.")
             Section {
-                SettingsSwitch(
-                    "Let the share sheet send to pebble", note: "Each time makes a new chat.", isOn: $settings.sharing
-                )
+                Toggle(isOn: $settings.sharing) {
+                    Text("Let the share sheet send to pebble")
+                    Text("Each time makes a new chat.")
+                }
                 .onChange(of: settings.sharing) { model.sharingChanged() }
             } footer: {
                 Text(
-                    "For this, your login is also kept in the keychain of this device. "
+                    "For pages, text, pictures and files from other apps. For this, your login is also kept in the keychain of this device. "
                         + "Pictures are sent smaller and without their place.")
             }
-            .listRowBackground(Color.card)
         }
-        .settingsLook("Share sheet")
+        .settingsPage("Share sheet")
     }
+}
+
+/// iOS asks only once. After a no, only its own settings help.
+private struct AllowInSettings: View {
+    let what: String
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button {
+            openURL(URL(string: UIApplication.openSettingsURLString)!)
+        } label: {
+            Label {
+                Text("Allow \(what) in iOS Settings")
+            } icon: {
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
+extension View {
+    fileprivate func settingsPage(_ title: String, isBusy: Bool = false) -> some View {
+        disabled(isBusy)
+            .interactiveDismissDisabled(isBusy)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { if isBusy { ProgressView() } }
+    }
+}
+
+extension Color {
+    /// The accent, as in the Mac app. All else has the colours of iOS.
+    static let moss = Color(
+        uiColor: UIColor {
+            $0.userInterfaceStyle == .dark
+                ? UIColor(red: 0x8F / 255, green: 0xB0 / 255, blue: 0x6B / 255, alpha: 1)
+                : UIColor(red: 0x4F / 255, green: 0x6F / 255, blue: 0x37 / 255, alpha: 1)
+        })
 }
 
 extension DeviceConnection.State {
