@@ -9,6 +9,8 @@ final class AppModel {
     let store = EventKitStore()
     let device: DeviceConnection
     var showsSettings = false
+    /// Logging out, or going to another address. It can take half a minute.
+    private(set) var isLeaving = false
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
 
     /// Finishes a logout that the app was closed in.
@@ -28,6 +30,8 @@ final class AppModel {
         page.loginChanged = { [weak self] in self?.device.restart() }
         settings.accessReduced = { [weak self] in self?.device.accessReduced() }
         if page.hasToFinishLogout {
+            // Logging out needs it, also when this start does not get further.
+            if let address = settings.address { page.trust(address) }
             starting = Task { if await page.finishLogout() { open() } }
         } else {
             open()
@@ -41,6 +45,9 @@ final class AppModel {
 
     /// Opens pebble at a new address. What the old one stored here is removed.
     func use(_ address: ServerAddress) async {
+        guard !isLeaving else { return }
+        isLeaving = true
+        defer { isLeaving = false }
         await starting?.value
         guard address != settings.address else { return }
         device.disconnect()
@@ -51,6 +58,9 @@ final class AppModel {
     }
 
     func logOut() async {
+        guard !isLeaving else { return }
+        isLeaving = true
+        defer { isLeaving = false }
         await starting?.value
         device.disconnect()
         guard await page.forget() else { return }

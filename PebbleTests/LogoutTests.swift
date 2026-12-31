@@ -33,6 +33,7 @@ import WebKit
         waiting.forEach { $0.resume() }
         waiting = []
     }
+    func answerFirst() { waiting.removeFirst().resume() }
     private func answer() async {
         guard answers == 0 else {
             answers -= 1
@@ -122,6 +123,85 @@ import WebKit
         #expect(model.page.view.url == nil)
         model.page.reload()
         #expect(model.page.view.url == nil)
+    }
+
+    /// Logged in again after a logout, then a start at which WebKit does not answer.
+    private func stuckStart(_ data: FakeData) async -> AppModel {
+        #expect(await removal(data, muchTime).begin(old))
+        await removal(data, muchTime).finish(old)
+        data.cookies = [login("newer")]
+        data.answers = 0
+        let stuck = model(data, noTime)
+        // Nor can the page be loaded while the old login may still be there.
+        stuck.page.reload()
+        #expect(stuck.page.view.url == nil)
+        await stuck.starting?.value
+        #expect(stuck.page.couldNotLogOut)
+        return stuck
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aNewAddressAfterAStuckStart() async {
+        let data = FakeData([login()])
+        let stuck = await stuckStart(data)
+        await stuck.use(new)
+        #expect(stuck.settings.address == old)
+        #expect(stuck.page.couldNotLogOut)
+        data.answerAll()
+        await stuck.use(new)
+        #expect(stuck.settings.address == new)
+        #expect(await stuck.page.login(for: new) == nil)
+        #expect(data.cookies.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLogoutAfterAStuckStart() async {
+        let data = FakeData([login()])
+        let stuck = await stuckStart(data)
+        await stuck.logOut()
+        #expect(stuck.page.couldNotLogOut)
+        data.answerAll()
+        let again = AppModel(settings: Settings(defaults: defaults), data: data, limit: muchTime)
+        await again.starting?.value
+        #expect(await again.page.login(for: old) == nil)
+        #expect(data.cookies.isEmpty)
+    }
+
+    /// The first one ends early because of the second, which gets no answer.
+    @Test(.timeLimit(.minutes(1))) func ofTwoLogoutsNoneIsDoneWithoutAnAnswer() async {
+        let data = FakeData([login()])
+        data.answers = 0
+        var limits: [@MainActor () -> Void] = []
+        let removal = removal(data, Limit { _, action in limits.append(action) })
+        let first = Task { await removal.begin(old) }
+        while limits.count < 1 { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        let second = Task { await removal.begin(old) }
+        while limits.count < 2 { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        data.answerFirst()
+        #expect(await !first.value)
+        limits[1]()
+        #expect(await !second.value)
+        #expect(data.cookies.count == 1)
+        data.answerAll()
+    }
+
+    /// A second tap while the first one works.
+    @Test(.timeLimit(.minutes(1))) func aSecondLogoutIsIgnored() async {
+        let data = FakeData([login()])
+        let model = model(data, muchTime)
+        var asked = 0
+        data.answers = 0
+        let first = Task { await model.use(new) }
+        while !model.isLeaving { await Task.yield() }
+        data.asked = { asked += 1 }
+        await model.logOut()
+        await model.use(old)
+        #expect(asked <= 1)
+        data.answerAll()
+        await first.value
+        #expect(!model.isLeaving)
+        #expect(model.settings.address == new)
+        #expect(data.cookies.isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1))) func aLateAnswerDeletesNoNewLogin() async {

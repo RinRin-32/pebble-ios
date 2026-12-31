@@ -24,7 +24,7 @@ xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
 | 4 login and features for one address | `refuses`, `knowsItsOrigin`, `onlyItsOwnLoginCookie`, `requestsAreNotRedirected`, `otherSitesCannotUseTheApp`, `pagesCannotSeeTheAppsMessages`, `aNewAddressDoesNotGetTheOldLogin`, `windowsNeedATap`, `testFirstRunAndThePage` (microphone in a frame of another site) |
 | 5 logs | `logsHoldNoContent` |
 | 6 other people, one occurrence | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `onlyTheOneOccurrence` |
-| 7 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar` |
+| 7 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar` |
 
 ## By hand, on an iPhone
 

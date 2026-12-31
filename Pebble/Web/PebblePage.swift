@@ -114,7 +114,7 @@ final class PebblePage: NSObject {
     // MARK: Loading
 
     func load(_ address: ServerAddress) {
-        guard !couldNotLogOut else { return }
+        guard !isForgetting, !couldNotLogOut else { return }
         trust(address)
         view.load(URLRequest(url: address.url))
     }

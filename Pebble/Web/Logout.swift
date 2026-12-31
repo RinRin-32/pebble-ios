@@ -117,7 +117,9 @@ struct WebKitData: WebData {
             pass += 1
             return nil
         }
-        return await work.value
+        let count = await work.value
+        // Stopped by a newer pass, so perhaps not all are gone.
+        return pass == mine ? count : nil
     }
 
     private func isOld(_ cookie: HTTPCookie) -> Bool {

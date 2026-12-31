@@ -30,10 +30,16 @@ struct SettingsView: View {
                     account
                 }
             }
+            .disabled(model.isLeaving)
+            .interactiveDismissDisabled(model.isLeaving)
             .navigationTitle(isFirstRun ? "Welcome to pebble" : "App settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                Button(isFirstRun ? "Open" : "Done", action: finish).disabled(isFirstRun && text.isEmpty)
+                if model.isLeaving {
+                    ProgressView()
+                } else {
+                    Button(isFirstRun ? "Open" : "Done", action: finish).disabled(isFirstRun && text.isEmpty)
+                }
             }
             .task {
                 text = settings.address?.url.absoluteString ?? ""
@@ -119,6 +125,7 @@ struct SettingsView: View {
                 ) {
                     Button("Log out", role: .destructive) {
                         Task {
+                            guard !model.isLeaving else { return }
                             await model.logOut()
                             dismiss()
                         }
@@ -149,6 +156,7 @@ struct SettingsView: View {
         do {
             let address = try ServerAddress(text)
             Task {
+                guard !model.isLeaving else { return }
                 await model.use(address)
                 if !isFirstRun { dismiss() }
             }
