@@ -46,12 +46,15 @@ jobs:
         run: xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
       # Warnings are errors, set in Config/Pebble.xcconfig.
       - name: Build
+        id: build
         run: eval xcodebuild "$OPTIONS" CODE_SIGNING_ALLOWED=NO -quiet build-for-testing
       - name: Logic tests
         run: >-
           eval xcodebuild "$OPTIONS" -enableCodeCoverage YES -resultBundlePath logic.xcresult
           -only-testing:PebbleTests test-without-building
+      # Also when a logic test failed, to learn both at once. The job still fails.
       - name: The app against a fake pebble
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           python3 tools/fake_pebble.py &
           eval xcodebuild "$OPTIONS" -resultBundlePath app.xcresult -only-testing:PebbleUITests test-without-building
