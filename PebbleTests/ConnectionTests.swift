@@ -31,8 +31,11 @@ import Testing
         if let json = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) { sending.yield(json) }
     }
     func receive() async throws -> String {
-        for try await text in incoming { return text }
-        throw CancellationError()
+        // In a task of its own: a cancelled reader must not hide what still arrives.
+        try await Task { [incoming] in
+            for try await text in incoming { return text }
+            throw CancellationError()
+        }.value
     }
     func isAlive() async -> Bool { true }
     func close() {
@@ -70,14 +73,14 @@ import Testing
             settings: settings,
             around: .init(
                 status: { DeviceStatus(settings.access) { _ in true } },
-                login: { [unowned self] _ in login },
+                login: { [weak self] _ in self?.login },
                 connect: { _, _ in
                     let new = FakeSocket()
                     socket.yield(new)
                     return new
                 },
                 sleep: { wait.yield($0) },
-                now: { [unowned self] in now })
+                now: { [weak self] in self?.now ?? .now })
         ) { [handled] in
             await handled.add($0.id)
             return .success(.string($0.id))

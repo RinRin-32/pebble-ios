@@ -90,10 +90,10 @@ import WebKit
 
     /// The app started with a login and never saw it change.
     @Test(.timeLimit(.minutes(1))) func aLogoutIsNoticedAfterANewStart() async throws {
+        let cookies = WKWebsiteDataStore.default().httpCookieStore
+        await cookies.setCookie(try cookie())
         let page = PebblePage()
         let address = try ServerAddress("http://localhost:1")
-        let cookies = page.view.configuration.websiteDataStore.httpCookieStore
-        await cookies.setCookie(try cookie())
         page.trust(address)
         #expect(await page.login(for: address) != nil)  // the connection asks for it
         var changes = 0
