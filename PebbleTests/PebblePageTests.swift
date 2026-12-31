@@ -123,6 +123,19 @@ import WebKit
         #expect(page.popup == nil)
     }
 
+    /// The check holds back the page's dialogs, so it is only for sign-in pages of other sites.
+    @Test(.timeLimit(.minutes(1))) func fraudIsCheckedWhileSigningIn() async throws {
+        let page = PebblePage()
+        let address = try ServerAddress("http://localhost:1")
+        let preferences = page.view.configuration.preferences
+        page.load(address)
+        #expect(!preferences.isFraudulentWebsiteWarningEnabled)
+        page.view.load(URLRequest(url: address.url.appending(path: "v1/api/auth/oidc/authorize")))
+        while !preferences.isFraudulentWebsiteWarningEnabled { await Task.yield() }
+        page.view.load(URLRequest(url: address.url))
+        while preferences.isFraudulentWebsiteWarningEnabled { await Task.yield() }
+    }
+
     @Test func requestsAreNotRedirected() async {
         let url = URL(string: "https://pebble.example.com")!
         let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: nil)!

@@ -46,6 +46,7 @@ final class PebblePage: NSObject {
         config.applicationNameForUserAgent = "pebble-ios/\(Bundle.main.version)"
         config.allowsInlineMediaPlayback = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.preferences.isFraudulentWebsiteWarningEnabled = false
         // Voice mode speaks some time after the tap that started it.
         config.mediaTypesRequiringUserActionForPlayback = []
         view = WKWebView(frame: .zero, configuration: config)
@@ -96,6 +97,7 @@ final class PebblePage: NSObject {
     func trust(_ address: ServerAddress) {
         self.address = address
         rules = [ObjectIdentifier(view): NavigationRules(address: address)]
+        view.configuration.preferences.isFraudulentWebsiteWarningEnabled = false
         problem = nil
         hasMenu = true
     }
@@ -210,6 +212,9 @@ extension PebblePage: WKNavigationDelegate {
         let frame: NavigationRules.Frame = action.targetFrame.map { $0.isMainFrame ? .main : .inner } ?? .newWindow
         let decision = rules[ObjectIdentifier(webView), default: NavigationRules(address: address)].decide(
             url, in: frame, clicked: action.navigationType == .linkActivated)
+        // Until iOS has checked a page for fraud, its dialogs wait, and with them the page. On
+        // iOS 27 that can be for ever. So not for pebble itself, only while signing in elsewhere.
+        view.configuration.preferences.isFraudulentWebsiteWarningEnabled = rules.values.contains(where: \.isSigningIn)
         switch decision {
         case .allow: return action.shouldPerformDownload ? .download : .allow
         case .openOutside:
