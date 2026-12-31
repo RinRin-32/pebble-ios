@@ -350,7 +350,8 @@ final class AppTests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         // iOS 27 has each button twice, one inside the other.
         let allow = springboard.alerts.buttons[button].firstMatch
-        XCTAssert(allow.waitForExistence(timeout: 10))
+        // On a busy Mac iOS took 12 seconds to ask.
+        XCTAssert(allow.waitForExistence(timeout: 30))
         allow.tap()
     }
 
