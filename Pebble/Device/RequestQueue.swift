@@ -8,7 +8,7 @@ final class RequestQueue {
     private let handle: @Sendable (DeviceRequest) async -> Answer
     private let reply: (DeviceRequest, Answer) -> Void
     private var waiting: [DeviceRequest] = []
-    private var running: (id: String, work: Task<Answer, Never>)?
+    private var running: (request: DeviceRequest, work: Task<Answer, Never>)?
     private var answered = false
 
     init(
@@ -27,7 +27,14 @@ final class RequestQueue {
     /// A cancelled request gets no answer. One that already changed something stays done.
     func cancel(_ id: String) {
         waiting.removeAll { $0.id == id }
-        if running?.id == id { stopRunning() }
+        if running?.request.id == id { stopRunning() }
+    }
+
+    /// Stops the running request and says why. Waiting ones are checked when their turn comes.
+    func refuseRunning() {
+        guard let running else { return }
+        answer(running.request, .failure(.reduced))
+        running.work.cancel()
     }
 
     func cancelAll() {
@@ -48,7 +55,7 @@ final class RequestQueue {
             return runNext()
         }
         let work = Task { [handle] in await handle(request) }
-        running = (request.id, work)
+        running = (request, work)
         answered = false
         let clock = Task {
             guard (try? await Task.sleep(until: request.deadline, clock: .continuous)) != nil else { return }
@@ -72,5 +79,6 @@ final class RequestQueue {
 }
 
 extension DeviceError {
+    static let reduced = DeviceError(.off, "Stopped: access was changed in the pebble app. Look again.")
     static let timeout = DeviceError(.timeout, "This took too long.")
 }

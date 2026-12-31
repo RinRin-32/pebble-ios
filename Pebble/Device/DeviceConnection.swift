@@ -5,37 +5,44 @@ import PebbleProtocol
 import UIKit
 import os
 
-/// The connection that lets pebble ask this phone for calendar and reminders.
+/// The connection that lets pebble ask this phone for what is switched on.
 /// It is open only while the app runs, something is switched on and the person
 /// is logged in.
 @MainActor @Observable
 final class DeviceConnection {
     enum State: Equatable { case off, loggedOut, connecting, connected, notSupported, waiting, held(Hold) }
+    typealias Handler = @Sendable (DeviceRequest) async -> Result<JSONValue, DeviceError>
+
+    /// What the connection needs from outside. Tests put their own here.
+    struct Surroundings {
+        var status: @MainActor () -> DeviceStatus
+        /// The login for an address, or nil. Asked for before each attempt and not kept.
+        var login: @MainActor (ServerAddress) async -> String?
+        var connect: @MainActor (ServerAddress, String) -> any DeviceSocket = { WebSocket(address: $0, cookie: $1) }
+        var sleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+        var now: @MainActor () -> ContinuousClock.Instant = { .now }
+    }
 
     private(set) var state = State.off
     @ObservationIgnored private let settings: Settings
-    /// The login for an address, or nil. It is asked for before each attempt and not kept.
-    @ObservationIgnored private let login: (ServerAddress) async -> String?
+    @ObservationIgnored private let handle: Handler
+    @ObservationIgnored private let around: Surroundings
     @ObservationIgnored private var loop: Task<Void, Never>?
-    @ObservationIgnored private var socket: URLSessionWebSocketTask?
+    @ObservationIgnored private var socket: (any DeviceSocket)?
     @ObservationIgnored private var queue: RequestQueue?
     @ObservationIgnored private var sent: DeviceStatus?
     @ObservationIgnored private var backoff = Backoff()
     @ObservationIgnored private var suspended = false
-    @ObservationIgnored private let service: EntryService
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private let log = Logger(subsystem: "io.github.rinrin32.pebble.ios", category: "device")
-    @ObservationIgnored private let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.timeoutIntervalForRequest = 15
-        return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
-    }()
 
-    init(settings: Settings, store: any EntryStore, login: @escaping (ServerAddress) async -> String?) {
+    /// A connection that lasted this long was a good one: the next wait is short again.
+    static let steady = Duration.seconds(60)
+
+    init(settings: Settings, around: Surroundings, handle: @escaping Handler) {
         self.settings = settings
-        self.login = login
-        service = EntryService(store: store) { await settings.access }
+        self.around = around
+        self.handle = handle
         network.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
             Task { @MainActor in self?.check() }
@@ -43,11 +50,10 @@ final class DeviceConnection {
         network.start(queue: .main)
     }
 
-    private var status: DeviceStatus { DeviceStatus(settings.access, hasAccess: EventKitStore.hasAccess) }
-
     /// After a change of settings: connect, disconnect, or tell pebble.
     func settingsChanged() {
-        guard settings.address != nil, !status.capabilities.isEmpty, !suspended else { return stop() }
+        let status = around.status()
+        guard settings.address != nil, status.enabled, !suspended else { return stop() }
         if case .held = state { return }
         guard loop != nil else { return start() }
         if state == .connected, sent != status { sendStatus() }
@@ -58,6 +64,15 @@ final class DeviceConnection {
         if case .held = state { return }
         connectAgain()
     }
+
+    /// Before a logout or a new address. `restart` or a new login opens it again.
+    func disconnect() {
+        if case .held = state { return }
+        stop()
+    }
+
+    /// Something was switched off: what is running may no longer be allowed.
+    func accessReduced() { queue?.refuseRunning() }
 
     /// After a new address, or when the person asks for it.
     func connectAgain() {
@@ -82,16 +97,16 @@ final class DeviceConnection {
         backoff.reset()
         loop = Task { [weak self] in
             while !Task.isCancelled, let self, let address = self.settings.address {
-                guard let cookie = await self.login(address) else {
+                guard let cookie = await self.around.login(address) else {
                     if !Task.isCancelled { self.state = .loggedOut }
                     return  // `restart` comes with the login
                 }
                 if Task.isCancelled { return }
-                await self.talk(to: address, cookie: cookie)
+                await self.talk(on: self.around.connect(address, cookie))
                 if Task.isCancelled { return }
                 if case .held = self.state { return }
                 if self.state == .connected || self.state == .connecting { self.state = .waiting }
-                try? await Task.sleep(for: self.backoff.next())
+                await self.around.sleep(self.backoff.next())
             }
         }
     }
@@ -107,25 +122,21 @@ final class DeviceConnection {
         queue?.cancelAll()
         queue = nil
         sent = nil
-        socket?.cancel(with: .goingAway, reason: nil)
+        socket?.close()
         socket = nil
     }
 
     /// One connection, from hello until it breaks.
-    private func talk(to address: ServerAddress, cookie: String) async {
+    private func talk(on socket: any DeviceSocket) async {
         if state != .notSupported { state = .connecting }
-        var request = URLRequest(url: address.deviceSocket)
-        request.setValue(cookie, forHTTPHeaderField: "Cookie")
-        let socket = session.webSocketTask(with: request)
         self.socket = socket
-        let queue = RequestQueue(handle: service.handle) { [weak self] request, result in
+        let queue = RequestQueue(handle: handle) { [weak self] request, result in
             guard let self, self.socket === socket else { return }
             self.send(.result(id: request.id, result), on: socket)
             self.log.info("\(logLine(request.action, result), privacy: .public)")
         }
         self.queue = queue
-        socket.resume()
-        let status = status
+        let status = around.status()
         sent = status
         send(
             .hello(
@@ -137,19 +148,22 @@ final class DeviceConnection {
         }
         defer { heartbeat.cancel() }
 
-        while let message = try? await socket.receive() {
+        var welcomed: ContinuousClock.Instant?
+        while let text = try? await socket.receive() {
+            let frame = await Self.read(text)
             guard self.socket === socket else { return }
-            guard case .string(let text) = message else { continue }
-            switch PebbleFrame(text) {
+            switch frame {
             case .welcome(protocolVersion):
+                welcomed = around.now()
                 state = .connected
-                backoff.reset()
                 // A switch may have been changed since the hello.
-                if sent != self.status { sendStatus() }
+                if sent != around.status() { sendStatus() }
             case .welcome:
                 state = .notSupported
                 close()
                 return
+            // Before the welcome there is nothing to ask for.
+            case .request where welcomed == nil: break
             case .request(let request): queue.add(request)
             case .cancel(let id): queue.cancel(id)
             case .unknown(let id?):
@@ -158,10 +172,11 @@ final class DeviceConnection {
             }
         }
         guard self.socket === socket else { return }
-        if let hold = Hold(closeCode: socket.closeCode.rawValue) {
+        if let welcomed, around.now() - welcomed >= Self.steady { backoff.reset() }
+        if let hold = Hold(closeCode: socket.closeCode) {
             state = .held(hold)
         } else {
-            switch (socket.response as? HTTPURLResponse)?.statusCode {
+            switch socket.httpStatus {
             case 401, 403: state = .loggedOut
             case 404, 405, 426: state = .notSupported
             default: break
@@ -170,15 +185,18 @@ final class DeviceConnection {
         close()
     }
 
+    /// Away from the main thread, so that no message can hold up the app.
+    private nonisolated static func read(_ text: String) async -> PebbleFrame { PebbleFrame(text) }
+
     private func sendStatus() {
         guard let socket else { return }
+        let status = around.status()
         sent = status
         send(.status(status), on: socket)
     }
 
-    private func send(_ frame: AppFrame, on socket: URLSessionWebSocketTask) {
-        guard let text = try? frame.encoded() else { return }
-        socket.send(.string(text)) { _ in }  // a failure also ends `receive`
+    private func send(_ frame: AppFrame, on socket: any DeviceSocket) {
+        if let text = try? frame.encoded() { socket.send(text) }
     }
 
     /// Finds out whether the connection survived. A dead one would otherwise
@@ -189,16 +207,11 @@ final class DeviceConnection {
             if loop != nil, state == .waiting { restart() }
             return
         }
-        let pong = Pong()
-        socket.sendPing { error in Task { @MainActor in pong.came = error == nil } }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
-            guard let self, self.socket === socket, !pong.came else { return }
+            guard await !socket.isAlive(), let self, self.socket === socket else { return }
             self.restart()
         }
     }
-
-    @MainActor private final class Pong { var came = false }
 }
 
 extension Bundle {

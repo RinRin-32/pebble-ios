@@ -29,11 +29,14 @@ final class PebblePage: NSObject {
     @ObservationIgnored var openSettings: () -> Void = {}
     /// The login cookie came, went or was renewed.
     @ObservationIgnored var loginChanged: () -> Void = {}
+    @ObservationIgnored var openOutside: (URL) -> Void = { UIApplication.shared.open($0) }
     @ObservationIgnored private var address: ServerAddress?
     @ObservationIgnored private var rules: [ObjectIdentifier: NavigationRules] = [:]
     @ObservationIgnored private var lastLogin: String?
+    @ObservationIgnored private var isForgetting = false
     @ObservationIgnored private var microphone: NSKeyValueObservation?
     @ObservationIgnored private var downloads: [ObjectIdentifier: URL] = [:]
+    private static let downloadFolder = FileManager.default.temporaryDirectory.appending(path: "Downloads")
     private static let world = WKContentWorld.world(name: "pebble-app")
 
     override init() {
@@ -41,10 +44,13 @@ final class PebblePage: NSObject {
         config.websiteDataStore = .default()
         config.applicationNameForUserAgent = "pebble-ios/\(Bundle.main.version)"
         config.allowsInlineMediaPlayback = true
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
         // Voice mode speaks some time after the tap that started it.
         config.mediaTypesRequiringUserActionForPlayback = []
         view = WKWebView(frame: .zero, configuration: config)
         super.init()
+        // What an earlier run saved was shared or dropped by now.
+        try? FileManager.default.removeItem(at: Self.downloadFolder)
 
         let source = try! String(
             contentsOf: Bundle.main.url(forResource: "page", withExtension: "js")!, encoding: .utf8)
@@ -99,10 +105,30 @@ final class PebblePage: NSObject {
 
     /// Removes the login and everything else pebble's pages stored here.
     func forget() async {
-        view.stopLoading()
+        isForgetting = true
+        // The pages end first: they could renew the login while it is removed.
+        if let popup { await end(popup.view) }
+        popup = nil
+        await end(view)
         let store = view.configuration.websiteDataStore
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        if let address {
+            for cookie in await store.httpCookieStore.allCookies() where address.isLogin(cookie) {
+                await store.httpCookieStore.deleteCookie(cookie)
+            }
+        }
+        isForgetting = false
         await readLogin()
+    }
+
+    /// Turns microphone and camera off and replaces the page with an empty one.
+    private func end(_ view: WKWebView) async {
+        await view.setMicrophoneCaptureState(.none)
+        await view.setCameraCaptureState(.none)
+        view.stopLoading()
+        view.loadHTMLString("", baseURL: nil)
+        // At most five seconds, for a page that hangs.
+        for _ in 0..<250 where view.isLoading { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// The app is in front again, or a call ended.
@@ -124,13 +150,21 @@ final class PebblePage: NSObject {
 
     /// The `Cookie` header for `address`: pebble's login and nothing else.
     func login(for address: ServerAddress) async -> String? {
+        let login = await readLogin(for: address)
+        // Known from now on, so that a logout is noticed also after a new start.
+        if address == self.address { lastLogin = login }
+        return login
+    }
+
+    private func readLogin(for address: ServerAddress) async -> String? {
+        guard !isForgetting else { return nil }
         let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
         return cookies.first(where: address.isLogin).map { "\($0.name)=\($0.value)" }
     }
 
     private func readLogin() async {
         guard let address else { return }
-        let login = await login(for: address)
+        let login = await readLogin(for: address)
         guard login != lastLogin else { return }
         lastLogin = login
         loginChanged()
@@ -172,12 +206,13 @@ extension PebblePage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let address else { return .cancel }
         let url = action.request.url
+        let frame: NavigationRules.Frame = action.targetFrame.map { $0.isMainFrame ? .main : .inner } ?? .newWindow
         let decision = rules[ObjectIdentifier(webView), default: NavigationRules(address: address)].decide(
-            url, mainFrame: action.targetFrame?.isMainFrame ?? true, clicked: action.navigationType == .linkActivated)
+            url, in: frame, clicked: action.navigationType == .linkActivated)
         switch decision {
         case .allow: return action.shouldPerformDownload ? .download : .allow
         case .openOutside:
-            if let url { _ = await UIApplication.shared.open(url) }
+            if let url { openOutside(url) }
             return .cancel
         case .cancel: return .cancel
         }
@@ -233,7 +268,7 @@ extension PebblePage: WKUIDelegate {
         guard let address, let url = action.request.url else { return nil }
         guard address.contains(url) else {
             var rules = NavigationRules(address: address)
-            if rules.decide(url, mainFrame: true, clicked: true) == .openOutside { UIApplication.shared.open(url) }
+            if rules.decide(url, in: .main, clicked: true) == .openOutside { openOutside(url) }
             return nil
         }
         let new = WKWebView(frame: .zero, configuration: configuration)
@@ -304,7 +339,7 @@ extension PebblePage: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async
         -> URL?
     {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "Downloads/\(UUID().uuidString)")
+        let folder = Self.downloadFolder.appending(path: UUID().uuidString)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let name = (suggestedFilename as NSString).lastPathComponent
         let file = folder.appending(path: name.isEmpty ? "file" : name)

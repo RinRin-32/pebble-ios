@@ -89,12 +89,15 @@ import Testing
 @Suite struct NavigationRulesTests {
     @Test func staysOnPebble() throws {
         var rules = NavigationRules(address: try ServerAddress("https://pebble.example.com"))
-        func decide(_ url: String, mainFrame: Bool = true, clicked: Bool = true) -> NavigationRules.Decision {
-            rules.decide(URL(string: url), mainFrame: mainFrame, clicked: clicked)
+        func decide(_ url: String, in frame: NavigationRules.Frame = .main, clicked: Bool = true)
+            -> NavigationRules.Decision
+        {
+            rules.decide(URL(string: url), in: frame, clicked: clicked)
         }
         #expect(decide("https://pebble.example.com/coordinator/1") == .allow)
         #expect(decide("https://example.com/") == .openOutside)
-        #expect(decide("https://example.com/frame", mainFrame: false, clicked: false) == .allow)
+        #expect(decide("https://example.com/", clicked: false) == .cancel)
+        #expect(decide("https://example.com/frame", in: .inner, clicked: false) == .allow)
         #expect(decide("blob:https://pebble.example.com/1") == .allow)
         #expect(decide("blob:https://example.com/1") == .cancel)
         #expect(decide("mailto:a@example.com") == .openOutside)
@@ -106,25 +109,22 @@ import Testing
 
     @Test func loginElsewhereComesBack() throws {
         var rules = NavigationRules(address: try ServerAddress("https://pebble.example.com"))
-        func decide(_ url: String) -> NavigationRules.Decision {
-            rules.decide(URL(string: url), mainFrame: true, clicked: false)
+        func decide(_ url: String, in frame: NavigationRules.Frame = .main) -> NavigationRules.Decision {
+            rules.decide(URL(string: url), in: frame, clicked: false)
         }
         #expect(decide("https://pebble.example.com/v1/api/auth/oidc/authorize") == .allow)
         #expect(decide("https://login.example.org/form") == .allow)
         #expect(decide("http://login.example.org/form") == .cancel)
         #expect(decide("https://pebble.example.com/v1/api/auth/oidc/callback?code=1") == .allow)
-        #expect(decide("https://login.example.org/form") == .openOutside)
+        // The login is over, and nobody clicked.
+        #expect(decide("https://login.example.org/form") == .cancel)
     }
 }
 
 @MainActor @Suite struct SettingsTests {
-    private func defaults() -> UserDefaults {
-        let name = "test-\(UUID().uuidString)"
-        return UserDefaults(suiteName: name)!
-    }
-
     @Test func startsClosedAndRemembers() throws {
-        let defaults = defaults()
+        let (defaults, name) = testDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
         let settings = Settings(defaults: defaults)
         #expect(settings.address == nil)
         #expect(settings.access == Access())
@@ -140,7 +140,9 @@ import Testing
     }
 
     @Test func anotherServerStartsClosed() throws {
-        let settings = Settings(defaults: defaults())
+        let (defaults, name) = testDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = Settings(defaults: defaults)
         settings.use(try ServerAddress("https://one.example.com"))
         settings.access = Access(calendar: true, reminders: true, changes: true, calendarIDs: ["a"], listIDs: ["b"])
         settings.use(try ServerAddress("https://one.example.com/"))
@@ -148,4 +150,19 @@ import Testing
         settings.use(try ServerAddress("https://two.example.com"))
         #expect(settings.access == Access())
     }
+}
+
+/// Settings of their own for one test. Remove them by name afterwards.
+func testDefaults() -> (UserDefaults, name: String) {
+    let name = "test-\(UUID().uuidString)"
+    return (UserDefaults(suiteName: name)!, name)
+}
+
+/// A new window that starts a login does not open the main page to other sites.
+@Test func signingInStaysInItsWindow() throws {
+    var rules = NavigationRules(address: try ServerAddress("https://pebble.example.com"))
+    let login = URL(string: "https://pebble.example.com/v1/api/mcp/oauth/start")
+    #expect(rules.decide(login, in: .newWindow, clicked: true) == .allow)
+    #expect(!rules.isSigningIn)
+    #expect(rules.decide(URL(string: "https://example.com/"), in: .main, clicked: false) == .cancel)
 }

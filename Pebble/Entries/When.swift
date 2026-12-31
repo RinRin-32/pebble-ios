@@ -29,8 +29,10 @@ enum When: Equatable, Sendable {
     case day(Day)
 
     init?(_ text: String, in calendar: Calendar = .local) {
-        if text.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil {
+        // Not \d: it takes digits of other scripts too, and `Int` does not.
+        if text.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil {
             let parts = text.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 3 else { return nil }
             let day = Day(year: parts[0], month: parts[1], day: parts[2])
             // 31 February would silently become March.
             guard let date = calendar.date(from: day.components), Day(date, in: calendar) == day else { return nil }

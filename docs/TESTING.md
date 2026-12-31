@@ -21,8 +21,10 @@ xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
 | 1 off until switched on, only picked lists | `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `startsClosedAndRemembers`, `anotherServerStartsClosed`, `testCalendar` |
 | 2 approved entry, reading only | `changesOnlyWhatWasApproved`, `readingOnlyRefusesEveryChange`, `refusesWhatIsNotOurs` |
 | 3 calendar text is data | pebble's side; the app passes it on and does not act on it |
-| 4 login and features for one address | `refuses`, `knowsItsOrigin`, `onlyItsOwnLoginCookie`, `requestsAreNotRedirected`, `otherSitesCannotUseTheApp`, `pagesCannotSeeTheAppsMessages`, `testFirstRunAndThePage` (microphone in a frame of another site) |
+| 4 login and features for one address | `refuses`, `knowsItsOrigin`, `onlyItsOwnLoginCookie`, `requestsAreNotRedirected`, `otherSitesCannotUseTheApp`, `pagesCannotSeeTheAppsMessages`, `aNewAddressDoesNotGetTheOldLogin`, `windowsNeedATap`, `testFirstRunAndThePage` (microphone in a frame of another site) |
 | 5 logs | `logsHoldNoContent` |
+| 6 other people, one occurrence | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `onlyTheOneOccurrence` |
+| 7 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `nothingIsSavedAfterACancel`, `thePageEndsBeforeItsLoginIsRemoved`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar` |
 
 ## By hand, on an iPhone
 

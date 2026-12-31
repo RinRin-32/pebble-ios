@@ -9,6 +9,10 @@ struct Access: Equatable, Sendable {
 
     func isOn(_ kind: EntryKind) -> Bool { kind == .event ? calendar : reminders }
     func picked(_ kind: EntryKind) -> Set<String> { kind == .event ? calendarIDs : listIDs }
+    func isReduced(from old: Access) -> Bool {
+        old.calendar && !calendar || old.reminders && !reminders || old.changes && !changes
+            || !calendarIDs.isSuperset(of: old.calendarIDs) || !listIDs.isSuperset(of: old.listIDs)
+    }
     var isAnythingOn: Bool { calendar || reminders }
 }
 

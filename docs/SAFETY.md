@@ -11,3 +11,7 @@
    (except `localhost`). Native features are offered to that origin only, and
    never to a frame or a page of another site.
 5. Logs hold actions, not titles, notes or tokens.
+6. Events with other people in them are never changed or deleted: those people
+   would get mail. Of a repeating event only the one occurrence is changed.
+7. Switching something off, or fewer calendars, stops a request that is running.
+   Logging out ends the page, its microphone and the connection first.

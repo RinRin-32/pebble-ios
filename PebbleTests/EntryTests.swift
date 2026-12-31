@@ -1,3 +1,4 @@
+@preconcurrency import EventKit
 import Foundation
 import PebbleProtocol
 import Testing
@@ -183,6 +184,7 @@ private actor FakeStore: EntryStore {
         meeting.hasOthers = true
         let store = FakeStore(events: [meeting, event("h", "holidays")])
         #expect(code(await run(.calendarDelete, change("m"), store: store)) == .denied)
+        #expect(code(await run(.calendarUpdate, change("m"), store: store)) == .denied)
         #expect(code(await run(.calendarUpdate, change("h"), store: store)) == .denied)
         let new: [String: JSONValue] = ["title": "x", "start": "2027-03-01", "end": "2027-03-01"]
         func create(_ calendar: JSONValue) async -> ErrorCode? {
@@ -268,5 +270,90 @@ private actor FakeStore: EntryStore {
         let read = try #require(EventID.read(id))
         #expect(read.identifier == "AB|CD:1" && read.start.timeIntervalSince1970 == 1_800_000_000)
         #expect(EventID.read("AB") == nil)
+    }
+}
+
+@Test func onlyPlainDigitsAreADate() {
+    #expect(When("2027-03-01") != nil)
+    for text in ["２０２７-０３-０１", "٢٠٢٧-٠٣-٠١", "2027-03-0１", "2027--03-01"] { #expect(When(text) == nil, "\(text)") }
+}
+
+/// EventKit without a calendar behind it: one event, and what was saved.
+private final class FakeEventKit: EKEventStore {
+    // EventKit sets both itself, so the test event becomes one of these.
+    class Saved: EKEvent {
+        override var eventIdentifier: String! { "e" }
+        override var calendar: EKCalendar! {
+            get { EKCalendar(for: .event, eventStore: EKEventStore()) }
+            set {}
+        }
+    }
+    final class Meeting: Saved { override var hasAttendees: Bool { true } }
+    lazy var home: EKCalendar = {
+        let calendar = EKCalendar(for: .event, eventStore: self)
+        calendar.title = "Home"
+        return calendar
+    }()
+    lazy var event: EKEvent = {
+        let event = EKEvent(eventStore: self)
+        object_setClass(event, Saved.self)
+        event.title = "Dentist"
+        event.startDate = When(EntryServiceTests.start)!.date()
+        event.endDate = event.startDate + 3600
+        return event
+    }()
+    var spans: [EKSpan] = []
+
+    override func calendars(for type: EKEntityType) -> [EKCalendar] { [home] }
+    override func refreshSourcesIfNecessary() {}
+    override func predicateForEvents(withStart: Date, end: Date, calendars: [EKCalendar]?) -> NSPredicate {
+        NSPredicate(value: true)
+    }
+    override func events(matching predicate: NSPredicate) -> [EKEvent] { [event] }
+    override func save(_ event: EKEvent, span: EKSpan) throws { spans.append(span) }
+    override func remove(_ event: EKEvent, span: EKSpan) throws { spans.append(span) }
+}
+
+@Suite struct EventKitStoreTests {
+    private nonisolated(unsafe) let kit = FakeEventKit()
+    private var id: String { EventID.make("e", start: When(EntryServiceTests.start)!.date()) }
+
+    @Test func onlyTheOneOccurrence() async throws {
+        let store = EventKitStore(store: kit)
+        _ = try await store.updateEvent(id) { event in
+            var event = event
+            event.title = "Doctor"
+            return event
+        }
+        try await store.deleteEvent(id) { _ in }
+        #expect(kit.spans == [.thisEvent, .thisEvent])
+    }
+
+    @Test func otherPeopleAreSeen() async throws {
+        let store = EventKitStore(store: kit)
+        try await store.deleteEvent(id) { #expect(!$0.hasOthers) }
+        object_setClass(kit.event, FakeEventKit.Meeting.self)
+        try await store.deleteEvent(id) { #expect($0.hasOthers) }
+    }
+
+    /// The request is cancelled after its checks and before it is saved.
+    @Test func nothingIsSavedAfterACancel() async {
+        let (store, id) = (EventKitStore(store: kit), id)
+        let calendarID = kit.home.calendarIdentifier
+        let start = When(EntryServiceTests.start)!
+        let new = Event(calendarID: calendarID, title: "New", start: start, end: start)
+        let work: [@Sendable () async throws -> Void] = [
+            { _ = try await store.create(new, alertMinutes: nil) },
+            { _ = try await store.updateEvent(id) { $0 } },
+            { try await store.deleteEvent(id) { _ in } },
+        ]
+        for work in work {
+            let task = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                try await work()
+            }
+            await #expect(throws: CancellationError.self) { try await task.value }
+        }
+        #expect(kit.spans.isEmpty)
     }
 }

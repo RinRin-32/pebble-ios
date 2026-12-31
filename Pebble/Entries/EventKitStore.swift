@@ -4,7 +4,9 @@ import PebbleProtocol
 /// `EntryStore` on top of EventKit. Finding, checking and saving an entry is
 /// one step of the actor, so nothing of ours gets in between.
 actor EventKitStore: EntryStore {
-    private let store = EKEventStore()
+    private let store: EKEventStore
+
+    init(store: EKEventStore = EKEventStore()) { self.store = store }
 
     nonisolated static func hasAccess(_ kind: EntryKind) -> Bool {
         EKEventStore.authorizationStatus(for: kind.type) == .fullAccess
@@ -55,9 +57,14 @@ actor EventKitStore: EntryStore {
     func updateEvent(_ id: String, _ check: @Sendable (Event) throws -> Event) throws -> Event {
         let event = try find(id)
         let old = Event(event)
-        event.set(try check(old), over: old)
-        try Task.checkCancellation()
-        try store.save(event, span: .thisEvent)
+        do {
+            event.set(try check(old), over: old)
+            try Task.checkCancellation()
+            try store.save(event, span: .thisEvent)
+        } catch {
+            event.rollback()
+            throw error
+        }
         return Event(event)
     }
 
@@ -128,9 +135,14 @@ actor EventKitStore: EntryStore {
 
     func updateReminder(_ id: String, _ check: @Sendable (Reminder) throws -> Reminder) throws -> Reminder {
         guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder else { throw DeviceError.gone }
-        reminder.isCompleted = try check(Reminder(reminder)).done
-        try Task.checkCancellation()
-        try store.save(reminder, commit: true)
+        do {
+            reminder.isCompleted = try check(Reminder(reminder)).done
+            try Task.checkCancellation()
+            try store.save(reminder, commit: true)
+        } catch {
+            reminder.rollback()
+            throw error
+        }
         return Reminder(reminder)
     }
 

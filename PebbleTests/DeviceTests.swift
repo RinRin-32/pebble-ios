@@ -12,6 +12,19 @@ import Testing
         #expect(!DeviceStatus(Access()) { _ in true }.enabled)
     }
 
+    @Test func lessAccessIsNoticed() {
+        let all = Access(calendar: true, reminders: true, changes: true, calendarIDs: ["a", "b"], listIDs: ["c"])
+        #expect(!all.isReduced(from: all) && !all.isReduced(from: Access()) && Access().isReduced(from: all))
+        for change: (inout Access) -> Void in [
+            { $0.calendar = false }, { $0.reminders = false }, { $0.changes = false },
+            { $0.calendarIDs = ["a", "d"] }, { $0.listIDs = [] },
+        ] {
+            var less = all
+            change(&less)
+            #expect(less.isReduced(from: all), "\(less)")
+        }
+    }
+
     @Test func closeCodes() {
         #expect(Hold(closeCode: 4000) == .replaced)
         #expect(Hold(closeCode: 4003) == .disconnected)
@@ -78,6 +91,13 @@ import Testing
         add("late", timeout: .zero)
         add("next")
         #expect(await first(3) == ["stuck timeout", "late timeout", "next"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func lessAccessStopsWhatRuns() async {
+        add("running", stuck: true)
+        add("next")
+        queue.refuseRunning()
+        #expect(await first(2) == ["running off", "next"])
     }
 
     /// "next" can only run once "running" has ended, so nothing else can follow.

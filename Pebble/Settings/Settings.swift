@@ -6,7 +6,13 @@ import Observation
 @MainActor @Observable
 final class Settings {
     private(set) var address: ServerAddress?
-    var access: Access { didSet { if access != oldValue { save() } } }
+    var access: Access {
+        didSet {
+            if access != oldValue { save() }
+            if access.isReduced(from: oldValue) { accessReduced() }
+        }
+    }
+    @ObservationIgnored var accessReduced: () -> Void = {}
     /// Made on first run. It names this phone to pebble and says nothing else.
     let deviceID: String
     @ObservationIgnored private let defaults: UserDefaults

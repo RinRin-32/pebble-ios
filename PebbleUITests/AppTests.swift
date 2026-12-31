@@ -10,6 +10,7 @@ final class AppTests: XCTestCase {
         continueAfterFailure = false
         app.resetAuthorizationStatus(for: .calendar)
         app.resetAuthorizationStatus(for: .reminders)
+        app.resetAuthorizationStatus(for: .microphone)
         // Simulators keep logins, also when the app is deleted.
         _ = try await post("fake/reset", [:])
     }
@@ -47,6 +48,11 @@ final class AppTests: XCTestCase {
         XCTAssert(web.staticTexts["Said yes"].waitForExistence(timeout: 5))
         // The microphone is for pebble's own page, not for a frame of another site.
         XCTAssert(web.staticTexts["Frame microphone: NotAllowedError"].waitForExistence(timeout: 10))
+        web.buttons["Microphone"].tap()
+        let said = web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Microphone'")).firstMatch
+        XCTAssert(said.waitForExistence(timeout: 10))
+        attach("microphone")
+        XCTAssertEqual(said.label, "Microphone on")
         web.links["New window"].tap()
         XCTAssert(app.staticTexts["In a new window"].waitForExistence(timeout: 10))
         app.buttons["Done"].tap()
@@ -127,7 +133,15 @@ final class AppTests: XCTestCase {
         answer = try await ask("calendar_list")
         XCTAssertEqual(answer["ok"] as? Bool, true)
 
-        // Logging out ends it.
+        // Logging out ends it, also when the app started with the login.
+        goHome()
+        app.terminate()
+        app.launch()
+        XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
+        answer = try await ask("calendar_list")
+        XCTAssertEqual(answer["ok"] as? Bool, true)
+        web.buttons["App settings"].tap()
+        XCTAssert(calendar.waitForExistence(timeout: 5))
         app.swipeUp()
         app.buttons["Log out"].firstMatch.tap()
         XCTAssert(app.staticTexts["Log out of pebble on this device?"].waitForExistence(timeout: 5))
