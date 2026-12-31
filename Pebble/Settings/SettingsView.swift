@@ -84,7 +84,7 @@ struct SettingsView: View {
         Section {
             Toggle(kind.name, isOn: isOn(kind))
             if settings.access.isOn(kind) {
-                if EventKitStore.hasAccess(kind) {
+                if model.allowed.entries.contains(kind) {
                     ForEach(lists[kind] ?? []) { list in
                         Toggle(list.name, isOn: isPicked(kind, list.id)).padding(.leading)
                     }
@@ -116,7 +116,7 @@ struct SettingsView: View {
         Section {
             Toggle("Location", isOn: isLocationOn)
             if settings.access.location {
-                if Locator.hasAccess {
+                if model.allowed.location {
                     Toggle("Exact position", isOn: $settings.access.exactLocation).padding(.leading)
                 } else {
                     Button("Allow Location in iOS Settings") {
@@ -200,8 +200,8 @@ struct SettingsView: View {
             if kind == .event { settings.access.calendar = on } else { settings.access.reminders = on }
             Task {
                 if on { _ = await model.store.ask(kind) }
+                model.permissionsChanged()
                 await loadLists()
-                model.device.settingsChanged()
             }
         }
     }
@@ -213,7 +213,7 @@ struct SettingsView: View {
             settings.access.location = on
             Task {
                 if on { await model.locator.ask() }
-                model.device.settingsChanged()
+                model.permissionsChanged()
             }
         }
     }
@@ -228,7 +228,7 @@ struct SettingsView: View {
     }
 
     private func loadLists() async {
-        for kind in EntryKind.allCases where settings.access.isOn(kind) && EventKitStore.hasAccess(kind) {
+        for kind in EntryKind.allCases where settings.access.isOn(kind) && model.allowed.entries.contains(kind) {
             lists[kind] = await model.store.lists(kind)
         }
     }

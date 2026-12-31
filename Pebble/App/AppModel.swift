@@ -10,6 +10,9 @@ final class AppModel {
     let locator = Locator()
     /// What pebble just did with the location, shown for a moment.
     private(set) var notice: String?
+    /// What iOS allows. The settings show it, and iOS does not tell them about changes.
+    private(set) var allowed: Allowed
+    @ObservationIgnored private let look: () -> Allowed
     let device: DeviceConnection
     var showsSettings = false
     /// Logging out, or going to another address. It can take half a minute.
@@ -19,7 +22,11 @@ final class AppModel {
     /// Finishes a logout that the app was closed in.
     @ObservationIgnored private(set) var starting: Task<Void, Never>?
 
-    init(settings: Settings = Settings(), data: any WebData = WebKitData(), limit: Limit = Limit()) {
+    init(
+        settings: Settings = Settings(), data: any WebData = WebKitData(), limit: Limit = Limit(),
+        look: @escaping () -> Allowed = { .now }
+    ) {
+        (self.look, allowed) = (look, look())
         self.settings = settings
         page = PebblePage(defaults: settings.defaults, data: data, limit: limit)
         let entries = EntryService(store: store) { await settings.access }
@@ -88,6 +95,12 @@ final class AppModel {
         }
     }
 
+    /// After a question of iOS, and after a visit to its settings.
+    func permissionsChanged() {
+        allowed = look()
+        device.settingsChanged()
+    }
+
     func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
@@ -98,6 +111,7 @@ final class AppModel {
             }
         case .active:
             endBackground()
+            allowed = look()
             device.resume()
             page.wake()
         default: break
@@ -113,6 +127,15 @@ final class AppModel {
         guard background != .invalid else { return }
         UIApplication.shared.endBackgroundTask(background)
         background = .invalid
+    }
+}
+
+struct Allowed: Equatable {
+    var entries: Set<EntryKind>
+    var location: Bool
+
+    @MainActor static var now: Allowed {
+        Allowed(entries: Set(EntryKind.allCases.filter(EventKitStore.hasAccess)), location: Locator.hasAccess)
     }
 }
 

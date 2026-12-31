@@ -18,7 +18,7 @@ xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
 
 | Rule in SAFETY.md | Tests |
 |---|---|
-| 1 off until switched on, only picked lists | `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `nothingPickedIsNotAll`, `anUnknownCalendarIsNotAll`, `aLongTextHidesNothing`, `startsClosedAndRemembers`, `anotherServerStartsClosed`, `testCalendar` |
+| 1 off until switched on, only picked lists | `everythingIsOffAtFirst`, `theSettingsHearOfAnAnswer`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `nothingPickedIsNotAll`, `anUnknownCalendarIsNotAll`, `aLongTextHidesNothing`, `startsClosedAndRemembers`, `anotherServerStartsClosed`, `testCalendar` |
 | 2 approved entry, reading only | `changesOnlyWhatWasApproved`, `readingOnlyRefusesEveryChange`, `refusesWhatIsNotOurs`, `notesAndLocationAreCompared`, `aShortenedTextIsNamed`, `theDayOfAReminderIsCompared`, `unknownParamsAreRefused`, `allDayAloneIsNotIgnored`, `alertsOnUpdate`, `theOccurrenceIsFoundByItsStart` |
 | 3 calendar text is data | pebble's side; the app passes it on and does not act on it |
 | 4 login and features for one address | `refuses`, `knowsItsOrigin`, `onlyItsOwnLoginCookie`, `requestsAreNotRedirected`, `otherSitesCannotUseTheApp`, `pagesCannotSeeTheAppsMessages`, `aNewAddressDoesNotGetTheOldLogin`, `windowsNeedATap`, `testFirstRunAndThePage` (microphone in a frame of another site) |
