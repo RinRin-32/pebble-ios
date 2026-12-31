@@ -13,6 +13,7 @@ handle, and the device socket. To play pebble's part of the socket:
 """
 
 import base64
+import contextlib
 import hashlib
 import json
 import socket
@@ -149,12 +150,15 @@ class Handler(BaseHTTPRequestHandler):
             self.answer({})
         elif self.path == "/fake/drop":
             # With a close code, or as if the network was gone.
-            if device and (code := json.loads(body).get("code")):
-                device.sendall(b"\x88\x02" + struct.pack(">H", code))
-            if device:
-                gone, device = device, None
-                gone.shutdown(socket.SHUT_RDWR)
+            # The answer goes first, so that the test never loses it.
+            gone, device = device, None
             self.answer({})
+            if gone and (code := json.loads(body).get("code")):
+                gone.sendall(b"\x88\x02" + struct.pack(">H", code))
+            if gone:
+                # The app may have closed it already, because of the code.
+                with contextlib.suppress(OSError):
+                    gone.shutdown(socket.SHUT_RDWR)
         else:
             self.answer({}, 404)
 
