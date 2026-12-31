@@ -1,55 +1,194 @@
 import SwiftUI
 import UIKit
 
+/// The parts of the settings, with the names and the order of the Mac app.
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case general = "General"
+    case entries = "Calendar and reminders"
+    case location = "Location"
+
+    var id: Self { self }
+    var symbol: String {
+        switch self {
+        case .general: "slider.horizontal.3"
+        case .entries: "calendar"
+        case .location: "location"
+        }
+    }
+}
+
 struct SettingsView: View {
     let model: AppModel
-    let isFirstRun: Bool
-    @Bindable private var settings: Settings
-
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
-    @State private var text = ""
-    @State private var result: String?
-    @State private var isGood = false
-    @State private var isTesting = false
-    @State private var asksLogout = false
-    @State private var lists: [EntryKind: [EntryList]] = [:]
-
-    init(model: AppModel, isFirstRun: Bool) {
-        (self.model, self.isFirstRun, settings) = (model, isFirstRun, model.settings)
-    }
 
     var body: some View {
         NavigationStack {
             Form {
-                server
-                if !isFirstRun {
-                    entries(.event)
-                    entries(.reminder)
-                    if settings.access.hasEntries { changes }
-                    location
-                    account
+                ForEach(SettingsSection.allCases) { section in
+                    NavigationLink(value: section) {
+                        LabeledContent {
+                            if needsAttention(section) {
+                                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color.warning)
+                                    .accessibilityLabel("Needs attention")
+                            } else {
+                                Text(state(section))
+                            }
+                        } label: {
+                            Label(section.rawValue, systemImage: section.symbol)
+                        }
+                    }
+                    .listRowBackground(Color.card)
                 }
             }
-            .disabled(model.isLeaving)
-            .interactiveDismissDisabled(model.isLeaving)
-            .navigationTitle(isFirstRun ? "Welcome to pebble" : "App settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .settingsLook("Settings", isBusy: model.isLeaving)
             .toolbar {
-                if model.isLeaving {
-                    ProgressView()
-                } else {
-                    Button(isFirstRun ? "Open" : "Done", action: finish).disabled(isFirstRun && text.isEmpty)
+                if !model.isLeaving { Button("Done") { dismiss() } }
+            }
+            .navigationDestination(for: SettingsSection.self) { section in
+                switch section {
+                case .general: GeneralSettings(model: model, close: { dismiss() })
+                case .entries: EntrySettings(model: model)
+                case .location: LocationSettings(model: model)
                 }
             }
-            .task {
-                text = settings.address?.url.absoluteString ?? ""
-                await loadLists()
-            }
+        }
+        .tint(.moss)
+    }
+
+    private func state(_ section: SettingsSection) -> String {
+        let access = model.settings.access
+        return switch section {
+        case .general: ""
+        case .entries: access.calendar || access.reminders ? "On" : "Off"
+        case .location: access.location ? "On" : "Off"
         }
     }
 
-    private var server: some View {
+    private func needsAttention(_ section: SettingsSection) -> Bool {
+        let access = model.settings.access
+        return switch section {
+        case .general: if case .held = model.device.state { true } else { false }
+        case .entries: EntryKind.allCases.contains { access.isOn($0) && !model.allowed.entries.contains($0) }
+        case .location: access.location && !model.allowed.location
+        }
+    }
+}
+
+/// The first start: only the address.
+struct WelcomeView: View {
+    let model: AppModel
+    @State private var text = ""
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            Form { AddressSection(text: $text, problem: $problem) }
+                .settingsLook("Welcome to pebble", isBusy: model.isLeaving)
+                .toolbar {
+                    if !model.isLeaving { Button("Open", action: open).disabled(text.isEmpty) }
+                }
+        }
+        .tint(.moss)
+    }
+
+    private func open() {
+        do {
+            let address = try ServerAddress(text)
+            Task { await model.use(address) }
+        } catch {
+            problem = error.message
+        }
+    }
+}
+
+private struct GeneralSettings: View {
+    let model: AppModel
+    let close: () -> Void
+    @State private var text = ""
+    @State private var problem: String?
+    @State private var asksLogout = false
+
+    var body: some View {
+        Form {
+            AddressSection(text: $text, problem: $problem, save: isChanged ? { save() } : nil)
+            connection
+            account
+        }
+        .settingsLook(
+            "General", note: "Which pebble this \(UIDevice.current.model) belongs to.", isBusy: model.isLeaving
+        )
+        .task { text = model.settings.address?.url.absoluteString ?? "" }
+    }
+
+    private var connection: some View {
+        Section {
+            SettingsRow("Connection", note: model.device.state.text) {
+                if model.device.state == .connected {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.moss).accessibilityHidden(true)
+                }
+            }
+            if case .held = model.device.state {
+                Button("Connect again", action: model.device.connectAgain)
+            }
+            Button("Reload pebble") {
+                model.page.reload()
+                close()
+            }
+        } footer: {
+            Text("The connection is for what you switch on here, such as the calendar.")
+        }
+        .listRowBackground(Color.card)
+    }
+
+    private var account: some View {
+        Section {
+            Button("Log out", role: .destructive) { asksLogout = true }
+                .confirmationDialog(
+                    "Log out of pebble on this device?", isPresented: $asksLogout, titleVisibility: .visible
+                ) {
+                    Button("Log out", role: .destructive) {
+                        leave { await model.logOut() }
+                    }
+                }
+        } footer: {
+            Text("Version \(Bundle.main.version)")
+        }
+        .listRowBackground(Color.card)
+    }
+
+    private var isChanged: Bool { text != model.settings.address?.url.absoluteString }
+
+    private func save() {
+        do {
+            let address = try ServerAddress(text)
+            leave { await model.use(address) }
+        } catch {
+            problem = error.message
+        }
+    }
+
+    private func leave(_ work: @escaping () async -> Void) {
+        Task {
+            guard !model.isLeaving else { return }
+            await work()
+            close()
+        }
+    }
+}
+
+private struct AddressSection: View {
+    @Binding var text: String
+    /// What is wrong with the address, or nil.
+    @Binding var problem: String?
+    let save: (() -> Void)?
+    @State private var isGood = false
+    @State private var isTesting = false
+
+    init(text: Binding<String>, problem: Binding<String?>, save: (() -> Void)? = nil) {
+        (_text, _problem, self.save) = (text, problem, save)
+    }
+
+    var body: some View {
         Section {
             TextField("https://my-server.example.ts.net", text: $text)
                 .keyboardType(.URL)
@@ -58,8 +197,9 @@ struct SettingsView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.go)
                 .onSubmit(test)
-                .onChange(of: text) { result = nil }
+                .onChange(of: text) { (problem, isGood) = (nil, false) }
                 .accessibilityIdentifier("address")
+            if let save { Button("Save", action: save).disabled(text.isEmpty) }
             Button(action: test) {
                 HStack {
                     Text("Test connection")
@@ -68,129 +208,93 @@ struct SettingsView: View {
                 }
             }
             .disabled(isTesting || text.isEmpty)
-            if let result {
-                Label(result, systemImage: isGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(isGood ? .green : .orange)
-                    .accessibilityIdentifier("result")
+            if isGood || problem != nil {
+                Label(
+                    problem ?? ConnectionCheck.pebble.message,
+                    systemImage: isGood ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                )
+                .foregroundStyle(isGood ? Color.moss : Color.warning)
+                .accessibilityIdentifier("result")
             }
         } header: {
-            Text("Address of your pebble")
+            SettingsHeader("Address")
         } footer: {
             Text("Usually its Tailscale name. Your login is sent only to this address.")
         }
+        .listRowBackground(Color.card)
     }
-
-    private func entries(_ kind: EntryKind) -> some View {
-        Section {
-            Toggle(kind.name, isOn: isOn(kind))
-            if settings.access.isOn(kind) {
-                if model.allowed.entries.contains(kind) {
-                    ForEach(lists[kind] ?? []) { list in
-                        Toggle(list.name, isOn: isPicked(kind, list.id)).padding(.leading)
-                    }
-                } else {
-                    Button("Allow \(kind.name) in iOS Settings") {
-                        openURL(URL(string: UIApplication.openSettingsURLString)!)
-                    }
-                }
-            }
-        } footer: {
-            if settings.access.isOn(kind) {
-                Text("pebble sees only what is switched on here, and only while this app is open.")
-            }
-        }
-    }
-
-    private var changes: some View {
-        Section {
-            Toggle("Let pebble make changes", isOn: $settings.access.changes)
-                .onChange(of: settings.access.changes) { model.device.settingsChanged() }
-        } footer: {
-            Text(
-                "Off: pebble can only read. On: pebble asks in the chat before each change. "
-                    + "Events with other people never change. In a calendar you share, the others see changes.")
-        }
-    }
-
-    private var location: some View {
-        Section {
-            Toggle("Location", isOn: isLocationOn)
-            if settings.access.location {
-                if model.allowed.location {
-                    Toggle("Exact position", isOn: $settings.access.exactLocation).padding(.leading)
-                } else {
-                    Button("Allow Location in iOS Settings") {
-                        openURL(URL(string: UIApplication.openSettingsURLString)!)
-                    }
-                }
-            }
-        } footer: {
-            Text(
-                "For places near you. What pebble learns stays in the chat, for everyone who can read it. "
-                    + "pebble can ask only while the app is in front, and you see it each time. "
-                    + "Without “Exact position” it learns only the area. "
-                    + "Apple is asked for places and for the name of the town.")
-        }
-    }
-
-    private var account: some View {
-        Section {
-            LabeledContent("Connection for chats", value: model.device.state.text)
-            if case .held = model.device.state {
-                Button("Connect again", action: model.device.connectAgain)
-            }
-            Button("Reload pebble") {
-                model.page.reload()
-                finish()
-            }
-            Button("Log out", role: .destructive) { asksLogout = true }
-                .confirmationDialog(
-                    "Log out of pebble on this device?", isPresented: $asksLogout, titleVisibility: .visible
-                ) {
-                    Button("Log out", role: .destructive) {
-                        Task {
-                            guard !model.isLeaving else { return }
-                            await model.logOut()
-                            dismiss()
-                        }
-                    }
-                }
-        } footer: {
-            Text("Version \(Bundle.main.version)")
-        }
-    }
-
-    // MARK: Actions
 
     private func test() {
+        (problem, isGood) = (nil, false)
         do {
             let address = try ServerAddress(text)
             isTesting = true
             Task {
                 let check = await ConnectionCheck.run(address)
                 isTesting = false
-                show(check.message, good: check == .pebble)
+                (problem, isGood) = check == .pebble ? (nil, true) : (check.message, false)
             }
         } catch {
-            show(error.message, good: false)
+            problem = error.message
         }
     }
+}
 
-    private func finish() {
-        do {
-            let address = try ServerAddress(text)
-            Task {
-                guard !model.isLeaving else { return }
-                await model.use(address)
-                if !isFirstRun { dismiss() }
+private struct EntrySettings: View {
+    let model: AppModel
+    @Bindable private var settings: Settings
+    @State private var lists: [EntryKind: [EntryList]] = [:]
+
+    init(model: AppModel) {
+        (self.model, settings) = (model, model.settings)
+    }
+
+    var body: some View {
+        Form {
+            entries(.event)
+            entries(.reminder)
+            if settings.access.hasEntries {
+                Section {
+                    SettingsSwitch(
+                        "Let pebble make changes", note: "It asks in the chat first. Off: it can only read.",
+                        isOn: $settings.access.changes
+                    )
+                    .onChange(of: settings.access.changes) { model.device.settingsChanged() }
+                } header: {
+                    SettingsHeader("Changes")
+                } footer: {
+                    Text(
+                        "Events with other people in them are never changed or deleted. "
+                            + "In a calendar you share, the others see changes.")
+                }
+                .listRowBackground(Color.card)
             }
-        } catch {
-            show(error.message, good: false)
         }
+        .settingsLook(
+            "Calendar and reminders", note: "Pebble sees only what you pick, and only while this app is open."
+        )
+        .task(id: model.allowed) { await loadLists() }
     }
 
-    private func show(_ message: String, good: Bool) {
-        (result, isGood) = (message, good)
+    private func entries(_ kind: EntryKind) -> some View {
+        Section {
+            SettingsSwitch(
+                kind == .event ? "Let pebble see your calendar" : "Let pebble see your reminders",
+                note: kind == .event ? "Then pick the calendars." : "Then pick the lists.", isOn: isOn(kind))
+            if settings.access.isOn(kind) {
+                if model.allowed.entries.contains(kind) {
+                    ForEach(lists[kind] ?? []) { list in
+                        SettingsSwitch(
+                            list.name, note: list.writable ? nil : "Can only be read", isOn: isPicked(kind, list.id))
+                    }
+                } else {
+                    AllowInSettings(what: kind.name)
+                }
+            }
+        } header: {
+            SettingsHeader(kind.name)
+        }
+        .listRowBackground(Color.card)
     }
 
     private func isOn(_ kind: EntryKind) -> Binding<Bool> {
@@ -202,18 +306,6 @@ struct SettingsView: View {
                 if on { _ = await model.store.ask(kind) }
                 model.permissionsChanged()
                 await loadLists()
-            }
-        }
-    }
-
-    private var isLocationOn: Binding<Bool> {
-        Binding {
-            settings.access.location
-        } set: { on in
-            settings.access.location = on
-            Task {
-                if on { await model.locator.ask() }
-                model.permissionsChanged()
             }
         }
     }
@@ -230,6 +322,50 @@ struct SettingsView: View {
     private func loadLists() async {
         for kind in EntryKind.allCases where settings.access.isOn(kind) && model.allowed.entries.contains(kind) {
             lists[kind] = await model.store.lists(kind)
+        }
+    }
+}
+
+private struct LocationSettings: View {
+    let model: AppModel
+    @Bindable private var settings: Settings
+
+    init(model: AppModel) {
+        (self.model, settings) = (model, model.settings)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                SettingsSwitch("Let pebble use your location", note: "For places near you.", isOn: isOn)
+                if settings.access.location {
+                    if model.allowed.location {
+                        SettingsSwitch(
+                            "Exact position", note: "Off: pebble learns only the area.",
+                            isOn: $settings.access.exactLocation)
+                    } else {
+                        AllowInSettings(what: "Location")
+                    }
+                }
+            } footer: {
+                Text(
+                    "What pebble learns stays in the chat, for everyone who can read it. You see each use. "
+                        + "Apple is asked for places and for the name of the town.")
+            }
+            .listRowBackground(Color.card)
+        }
+        .settingsLook("Location", note: "Only while the app is in front.")
+    }
+
+    private var isOn: Binding<Bool> {
+        Binding {
+            settings.access.location
+        } set: { on in
+            settings.access.location = on
+            Task {
+                if on { await model.locator.ask() }
+                model.permissionsChanged()
+            }
         }
     }
 }

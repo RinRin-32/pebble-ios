@@ -29,10 +29,10 @@ struct RootView: View {
 
     var body: some View {
         if model.settings.address == nil {
-            SettingsView(model: model, isFirstRun: true)
+            WelcomeView(model: model)
         } else {
             pebble
-                .sheet(isPresented: $model.showsSettings) { SettingsView(model: model, isFirstRun: false) }
+                .sheet(isPresented: $model.showsSettings) { SettingsView(model: model) }
         }
     }
 
