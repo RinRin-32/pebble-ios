@@ -1,0 +1,44 @@
+# Testing
+
+```sh
+python3 tools/fake_pebble.py &      # for the UI tests; stop it when done
+xcodebuild -project Pebble.xcodeproj -scheme Pebble \
+  -destination 'platform=iOS Simulator,name=iPhone 17' test
+xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
+```
+
+- `PebbleTests`: the rules and all decisions, with a fake calendar and web pages
+  from memory. No network, no permissions.
+- `PebbleUITests`: the app in the simulator against `tools/fake_pebble.py`: first
+  run, login, dialogs, windows, files, and the simulator's calendar through the
+  device socket. Each test starts by ending all logins.
+- CI runs both, the format check and a search for secrets. Warnings are errors.
+
+## Where the safety rules are tested
+
+| Rule in SAFETY.md | Tests |
+|---|---|
+| 1 off until switched on, only picked lists | `everythingIsOffAtFirst`, `oneSwitchDoesNotOpenTheOther`, `onlyPickedCalendarsAreVisible`, `startsClosedAndRemembers`, `anotherServerStartsClosed`, `testCalendar` |
+| 2 approved entry, reading only | `changesOnlyWhatWasApproved`, `readingOnlyRefusesEveryChange`, `refusesWhatIsNotOurs` |
+| 3 calendar text is data | pebble's side; the app passes it on and does not act on it |
+| 4 login and features for one address | `refuses`, `knowsItsOrigin`, `onlyItsOwnLoginCookie`, `requestsAreNotRedirected`, `otherSitesCannotUseTheApp`, `pagesCannotSeeTheAppsMessages`, `testFirstRunAndThePage` (microphone in a frame of another site) |
+| 5 logs | `logsHoldNoContent` |
+
+## By hand, on an iPhone
+
+The simulator cannot show these. Install the app with your own team in
+`Local.xcconfig`, on a phone that reaches your pebble over Tailscale.
+
+1. **Voice mode**: start it, allow the microphone, talk. The reply comes from the
+   loudspeaker and does not interrupt itself. Talk over it: it stops.
+2. **Camera** in voice mode, front and back.
+3. **Background**: during voice mode, go to the Home Screen and lock the phone. The
+   conversation should go on; note it if it does not.
+4. **A call** during voice mode, answered and declined. Afterwards it hears and
+   speaks again.
+5. **Photos and files**: attach one from the library, one from the camera, a PDF.
+6. **Coming back** after 10 minutes in another app, and after changing from Wi-Fi to
+   mobile data: the chat goes on, and "Calendar connection" says Connected.
+7. **Test connection** with Tailscale switched off: the message says so.
+8. **Invitation**: ask pebble to delete an event with other people in it. The app refuses.
+9. **Repeating event**: change one occurrence. The others stay.
