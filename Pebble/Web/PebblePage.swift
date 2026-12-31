@@ -112,19 +112,21 @@ final class PebblePage: NSObject {
         // The pages end first: they could renew the login while it is removed.
         if let popup { await end(popup.view) }
         popup = nil
-        await end(view)
+        await step("end page") { await end(view) }
         // The login first: the rest may take long.
-        await removeLogin()
+        await step("remove login 1") { await removeLogin() }
         let store = view.configuration.websiteDataStore
         var types = WKWebsiteDataStore.allWebsiteDataTypes()
         // Only browsers may remove this. Here it fails, and on iOS 27 it can block for minutes.
         if #available(iOS 26, *) { types.remove(WKWebsiteDataTypeScreenTime) }
         await atMost(.seconds(5), "Removing the data") { [types] in
-            await store.removeData(ofTypes: types, modifiedSince: .distantPast)
+            await step("removeData", waits: false) {
+                await store.removeData(ofTypes: types, modifiedSince: .distantPast)
+            }
         }
-        await removeLogin()
+        await step("remove login 2") { await removeLogin() }
         isForgetting = false
-        await readLogin()
+        await step("read login") { await readLogin() }
     }
 
     private func removeLogin() async {
@@ -405,4 +407,18 @@ extension PebblePage: WKDownloadDelegate {
     ) async -> WKDownload.RedirectPolicy {
         address?.contains(request.url) == true ? .allow : .cancel
     }
+}
+
+/// Diagnosis only: the time before and after a step, and a file that names the step being waited for.
+@MainActor func step<T>(_ name: String, waits: Bool = true, _ work: () async throws -> T) async rethrows -> T {
+    let begin = Date.now
+    print("STEP \(begin.formatted(.iso8601.time(includingFractionalSeconds: true))) begin \(name)")
+    if waits { try? name.write(toFile: "/tmp/pebble-step", atomically: true, encoding: .utf8) }
+    defer {
+        print(
+            "STEP \(Date.now.formatted(.iso8601.time(includingFractionalSeconds: true))) end   \(name), \(Date.now.timeIntervalSince(begin)) s"
+        )
+        if waits { try? FileManager.default.removeItem(atPath: "/tmp/pebble-step") }
+    }
+    return try await work()
 }

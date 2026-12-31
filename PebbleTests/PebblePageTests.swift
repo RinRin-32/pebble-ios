@@ -68,10 +68,13 @@ import WebKit
         let (old, new) = (try ServerAddress("http://localhost:1"), try ServerAddress("http://localhost:2"))
         settings.use(old)
         let model = AppModel(settings: settings)
-        await model.page.view.configuration.websiteDataStore.httpCookieStore.setCookie(try cookie())
-        #expect(await model.page.login(for: new) != nil)
+        let cookie = try cookie()
+        await step("test: set cookie") {
+            await model.page.view.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+        }
+        #expect(await step("test: login before") { await model.page.login(for: new) } != nil)
         await model.use(new)
-        #expect(await model.page.login(for: new) == nil)
+        #expect(await step("test: login after") { await model.page.login(for: new) } == nil)
         #expect(settings.address == new)
     }
 

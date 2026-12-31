@@ -48,21 +48,25 @@ jobs:
       - name: Build
         id: build
         run: eval xcodebuild "$OPTIONS" CODE_SIGNING_ALLOWED=NO -quiet build-for-testing
-      - name: Logic tests
-        run: >-
-          eval xcodebuild "$OPTIONS" -enableCodeCoverage YES -resultBundlePath logic.xcresult
-          -only-testing:PebbleTests test-without-building
-      # Also when a logic test failed, to learn both at once. The job still fails.
-      - name: The app against a fake pebble
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      # Diagnosis only: first the one test alone, then its whole suite, watched from outside.
+      - name: The one test
+        if: ${{ !cancelled() }}
         run: |
-          python3 tools/fake_pebble.py &
-          eval xcodebuild "$OPTIONS" -resultBundlePath app.xcresult -only-testing:PebbleUITests test-without-building
-      - name: Coverage
-        run: xcrun xccov view --report --only-targets logic.xcresult | tee -a "$GITHUB_STEP_SUMMARY"
+          tools/watch_hang.sh hangs/alone & W=$!
+          eval xcodebuild "$OPTIONS" -resultBundlePath alone.xcresult "'-only-testing:PebbleTests/PebblePageTests/aNewAddressDoesNotGetTheOldLogin()'" test-without-building
+          kill $W
+      - name: Its suite
+        if: ${{ !cancelled() }}
+        run: |
+          rm -f /tmp/pebble-step
+          tools/watch_hang.sh hangs/suite & W=$!
+          eval xcodebuild "$OPTIONS" -resultBundlePath suite.xcresult -only-testing:PebbleTests/PebblePageTests test-without-building
+          kill $W
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: always()
         with:
-          name: results
-          path: "*.xcresult"
-          retention-days: 7
+          name: hangs
+          path: |
+            hangs
+            *.xcresult
+          retention-days: 3
