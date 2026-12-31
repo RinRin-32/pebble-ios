@@ -9,7 +9,7 @@ Calendar and Reminders.
 - pebble's own web UI with its login, dialogs, files, microphone and camera.
 - Settings: the address with a connection test, Calendar and Reminders (each off
   until you switch it on, and only the lists you pick), changes on or off, log out.
-  You find them as "App settings" in pebble's settings menu, or by holding the
+  You find them as "App settings" in the list of pebble's settings, or by holding the
   app's icon.
 - Location, off at first: places near you with Apple Maps. Only the area, unless you
   switch on "Exact position", and only while the app is in front.

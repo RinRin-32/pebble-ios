@@ -1,30 +1,49 @@
 // Runs in the app's own script world on pebble's pages, where the page's
-// scripts cannot reach it. It adds "App settings" to pebble's settings menu,
-// and tells the app when that menu can be reached and which theme was picked.
+// scripts cannot reach it. It adds "App settings" to pebble's settings page
+// (settings_frame.js), and tells the app when that page can be reached and which
+// theme was picked. Without such a page the app shows a button of its own.
 (() => {
   const app = window.webkit.messageHandlers.pebbleApp;
+  const SVG = "http://www.w3.org/2000/svg";
   let last = "";
+  let list = null;
 
-  function addButton(menu) {
-    if (document.getElementById("pebble-app-settings")) return;
+  function addButton() {
+    if (list.querySelector("#pebble-app-settings")) return;
     const button = document.createElement("button");
     button.id = "pebble-app-settings";
     button.type = "button";
-    button.className = "rail-settings";
-    button.textContent = "App settings";
-    button.style.cssText =
-      "width:100%;min-height:44px;padding:8px 16px;border:0;background:none;" +
-      "color:inherit;font:inherit;text-align:left";
+    button.className = "set-nav";
+    const icon = document.createElementNS(SVG, "svg");
+    icon.setAttribute("viewBox", "0 0 24 24");
+    icon.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(SVG, "path");
+    path.setAttribute("d", "M8 3h8v18H8zM11 18h2");
+    icon.append(path);
+    const label = document.createElement("span");
+    label.className = "set-nav-label";
+    label.textContent = "App settings";
+    button.append(icon, label);
     button.addEventListener("click", () => app.postMessage({ settings: true }));
-    menu.append(button);
+    // With the person's own pages, which come first.
+    (list.querySelector(".set-box") || list).append(button);
+  }
+
+  function findList() {
+    const found = document.querySelector("dialog.settings .set-side");
+    if (found === list) return;
+    list = found;
+    if (!list) return;
+    addButton();
+    // pebble makes the list anew each time it shows a page.
+    new MutationObserver(addButton).observe(list, { childList: true });
   }
 
   function report() {
-    const menu = document.querySelector(".rail-scroll");
-    if (menu) addButton(menu);
+    findList();
     const login = document.getElementById("login-overlay");
     const message = {
-      menu: !!menu && (!login || login.style.display === "none"),
+      menu: !!list && (!login || login.style.display === "none"),
       // Only a theme the person picked: without one, pebble follows iOS.
       theme:
         localStorage.getItem("turnstone_interface.theme") ||
