@@ -126,7 +126,8 @@ actor EventKitStore: EntryStore {
         return await withCheckedContinuation { continuation in
             store.fetchReminders(matching: predicate) { found in
                 // Last finished first, or first due first.
-                let sorted = (found ?? []).sorted {
+                // One that was deleted meanwhile has no list any more.
+                let sorted = (found ?? []).filter { $0.calendar != nil }.sorted {
                     done
                         ? ($0.completionDate ?? .distantPast) > ($1.completionDate ?? .distantPast)
                         : ($0.dueDateComponents?.date ?? .distantFuture)
@@ -158,7 +159,9 @@ actor EventKitStore: EntryStore {
     }
 
     func updateReminder(_ id: String, _ check: @Sendable (Reminder) throws -> Reminder) throws -> Reminder {
-        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder else { throw DeviceError.gone }
+        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder, reminder.calendar != nil else {
+            throw DeviceError.gone
+        }
         do {
             reminder.isCompleted = try check(Reminder(reminder)).done
             try Task.checkCancellation()

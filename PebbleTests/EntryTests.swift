@@ -501,12 +501,18 @@ private final class FakeEventKit: EKEventStore {
         private var kit: FakeEventKit { FakeEventKit.of(self) }
     }
     /// The same for a reminder.
-    final class SavedReminder: EKReminder {
+    class SavedReminder: EKReminder {
         override var calendar: EKCalendar! {
             get { EKCalendar(for: .reminder, eventStore: EKEventStore()) }
             set {}
         }
         override func rollback() { FakeEventKit.of(self).rollbacks += 1 }
+    }
+    final class Orphan: SavedReminder {
+        override var calendar: EKCalendar! {
+            get { nil }
+            set {}
+        }
     }
     private static nonisolated(unsafe) var key = 0
     private static func of(_ object: EKObject) -> FakeEventKit {
@@ -642,6 +648,13 @@ private final class FakeEventKit: EKEventStore {
         let never = EventID.make("e", start: kit.event.startDate + 3600)
         await #expect(throws: DeviceError.gone) { try await store.deleteEvent(never) { _ in } }
         #expect(kit.spans.count == 2)
+    }
+
+    @Test func aReminderWithoutAListIsSkipped() async throws {
+        object_setClass(kit.reminder, FakeEventKit.Orphan.self)
+        let store = EventKitStore(store: kit)
+        #expect(try await store.reminders(lists: [kit.home.calendarIdentifier], done: false).isEmpty)
+        await #expect(throws: DeviceError.gone) { try await store.updateReminder("r") { $0 } }
     }
 
     @Test func anInvitationFromAMomentAgoCounts() async throws {
