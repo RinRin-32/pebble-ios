@@ -154,13 +154,13 @@ actor EventKitStore: EntryStore {
         }
         try Task.checkCancellation()
         try orReset { try store.save(new, commit: true) }
-        guard let saved = Reminder(new) else { throw DeviceError.maybeSaved }
-        return saved
+        return try saved(new)
     }
 
     func updateReminder(_ id: String, _ check: @Sendable (Reminder) throws -> Reminder) throws -> Reminder {
-        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder, let old = Reminder(reminder)
-        else { throw DeviceError.gone }
+        guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder, let old = Reminder(reminder) else {
+            throw DeviceError.gone
+        }
         do {
             reminder.isCompleted = try check(old).done
             try Task.checkCancellation()
@@ -169,6 +169,10 @@ actor EventKitStore: EntryStore {
             reminder.rollback()
             throw Self.refusal(error)
         }
+        return try saved(reminder)
+    }
+
+    private func saved(_ reminder: EKReminder) throws -> Reminder {
         guard let saved = Reminder(reminder) else { throw DeviceError.maybeSaved }
         return saved
     }
@@ -236,7 +240,8 @@ extension EKEvent {
 }
 
 extension Reminder {
-    /// Nil if its list was deleted meanwhile. That can happen between two looks, so there is only one.
+    /// Nil without a list: it was deleted meanwhile. Reads the list only once,
+    /// as it can be lost at any moment.
     fileprivate init?(_ reminder: EKReminder) {
         guard let list = reminder.calendar else { return nil }
         let due = reminder.dueDateComponents.flatMap { parts -> When? in
