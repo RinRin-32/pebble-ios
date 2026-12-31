@@ -37,35 +37,47 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       OPTIONS: >-
         -project Pebble.xcodeproj -scheme Pebble -derivedDataPath build
-        -destination platform=iOS\ Simulator,name=iPhone\ 17 -parallel-testing-enabled NO
+        -destination id=$DEVICE -parallel-testing-enabled NO
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Format
         run: xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
+      - name: Start the simulator
+        run: |
+          DEVICE=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          found = [(r, d["udid"]) for r, all in json.load(sys.stdin)["devices"].items() for d in all if d["name"] == "iPhone 17"]
+          key = lambda f: [int(n) for n in f[0].split("iOS-")[1].split("-")]
+          print(max(found, key=key)[1])')
+          echo "DEVICE=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$DEVICE" -b
+          uptime
       # Warnings are errors, set in Config/Pebble.xcconfig.
       - name: Build
         id: build
         run: eval xcodebuild "$OPTIONS" CODE_SIGNING_ALLOWED=NO -quiet build-for-testing
-      # Diagnosis only: first the one test alone, then its whole suite, watched from outside.
-      - name: The one test
-        if: ${{ !cancelled() }}
+      - name: Wait for the simulator to calm down
+        run: tools/settle.sh
+      - name: Logic tests
         run: |
-          tools/watch_hang.sh hangs/alone & W=$!
-          eval xcodebuild "$OPTIONS" -resultBundlePath alone.xcresult "'-only-testing:PebbleTests/PebblePageTests/aNewAddressDoesNotGetTheOldLogin()'" test-without-building
-          kill $W
-      - name: Its suite
-        if: ${{ !cancelled() }}
+          tools/watch_hang.sh hangs & W=$!
+          eval xcodebuild "$OPTIONS" -enableCodeCoverage YES -resultBundlePath logic.xcresult \
+            -only-testing:PebbleTests test-without-building
+          R=$?; kill $W; uptime; exit $R
+      # Also when a logic test failed, to learn both at once. The job still fails.
+      - name: The app against a fake pebble
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          rm -f /tmp/pebble-step
-          tools/watch_hang.sh hangs/suite & W=$!
-          eval xcodebuild "$OPTIONS" -resultBundlePath suite.xcresult -only-testing:PebbleTests/PebblePageTests test-without-building
-          kill $W
+          python3 tools/fake_pebble.py &
+          eval xcodebuild "$OPTIONS" -resultBundlePath app.xcresult -only-testing:PebbleUITests test-without-building
+      - name: Coverage
+        run: xcrun xccov view --report --only-targets logic.xcresult | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: hangs
+          name: results
           path: |
             hangs
             *.xcresult
