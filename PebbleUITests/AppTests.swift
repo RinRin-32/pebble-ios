@@ -417,8 +417,25 @@ final class AppTests: XCTestCase {
         let web = app.webViews.firstMatch
         // GitHub's Mac sometimes needs 20 s to start WebKit's processes. No promise of the app.
         XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 60))
-        web.buttons["Log in"].tap()
+        let button = web.buttons["Log in"]
+        XCTAssert(standsStill(button, in: web), "no place to tap: \(button.frame)")
+        button.tap()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 10))
+    }
+
+    /// Two looks find it at the same place in the page. In CI iOS once gave the place as if the new
+    /// page was still shrunk to 402/980 of its size, and the tap hit another button. So it must also
+    /// be as far from the edge as the page's style says: 28 points, not 11.
+    private func standsStill(_ button: XCUIElement, in web: XCUIElement) -> Bool {
+        let end = ContinuousClock.now + .seconds(10)
+        var last = CGRect.null
+        while .now < end {
+            let place = button.frame
+            if place == last, web.frame.contains(place), place.minX >= 28 { return true }
+            last = place
+            RunLoop.current.run(until: .now + 0.1)
+        }
+        return false
     }
 
     /// The way of a person: pebble's settings page, and in its list the app's own.
