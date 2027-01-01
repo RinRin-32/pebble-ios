@@ -462,6 +462,8 @@ final class AppTests: XCTestCase {
         // On a busy Mac iOS took 12 seconds to ask.
         XCTAssert(allow.waitForExistence(timeout: 30))
         allow.tap()
+        // In CI on iOS 27 the question once stayed, and the app went on without the permission.
+        XCTAssert(allow.waitForNonExistence(timeout: 10), "iOS still asks after the tap on \"\(button)\"")
     }
 
     private func goHome() {
