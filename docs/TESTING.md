@@ -16,7 +16,7 @@ xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTes
 - **What has to pass in CI:** on iOS 26 (`test-ios-26`) every test. On iOS 27 (`test`) the build and the
   logic tests in Swift Testing. The classes `CookieListenerTests`, `LoginWatchTests` and `VoiceTests` and
   the app tests run there too, but are only reported, in the summary of the job. A new class has to pass.
-  A run that broke down is red: no result, fewer tests than there are, or red without a failed test.
+  A crash of the app is red there too, in every test, and so is a run that broke down: no result, fewer tests than there are, or red without a failed test.
   Why: on GitHub's iOS 27 simulator no page answered for minutes, in the whole app, and then it went on
   by itself. On iOS 26 that did not happen, neither there nor on a Mac at a desk. Read the report each time all the
   same: it may be a fault of the app. When iOS 27 has been green for some weeks, every test has to pass

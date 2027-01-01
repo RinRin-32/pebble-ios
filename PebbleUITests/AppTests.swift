@@ -5,6 +5,7 @@ import XCTest
 @MainActor
 final class AppTests: XCTestCase {
     private let app = XCUIApplication()
+    private var isReady = false
     private let server = URL(string: "http://localhost:8765")!
 
     override func setUp() async throws {
@@ -14,6 +15,22 @@ final class AppTests: XCTestCase {
         app.resetAuthorizationStatus(for: .microphone)
         // Simulators keep logins, also when the app is deleted.
         _ = try await post("fake/reset", [:])
+        isReady = true
+    }
+
+    override func tearDown() async throws {
+        if isReady { staysOpen() }
+    }
+
+    /// Xcode often only says that something was not found, and XCTest drops what a failed test finds
+    /// out later. So the first message says it. `report_tests.py` goes by these words.
+    override nonisolated func record(_ issue: XCTIssue) {
+        var issue = issue
+        nonisolated(unsafe) let test = self
+        if MainActor.assumeIsolated({ test.isReady && test.app.state == .notRunning }) {
+            issue.compactDescription = "THE APP CRASHED. \(issue.compactDescription)"
+        }
+        super.record(issue)
     }
 
     func testFirstRunAndThePage() {
@@ -158,7 +175,7 @@ final class AppTests: XCTestCase {
 
         // Logging out ends it, also when the app started with the login.
         goHome()
-        app.terminate()
+        quit()
         app.launch()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
         answer = try await ask("calendar_list")
@@ -296,7 +313,7 @@ final class AppTests: XCTestCase {
         let web = app.webViews.firstMatch
         logIn()
         goHome()  // WebKit writes the login to disk now at the latest
-        app.terminate()
+        quit()
         app.launch()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
 
@@ -314,12 +331,12 @@ final class AppTests: XCTestCase {
         logIn()
         openSettings()
         try logOut()
-        app.terminate()
+        quit()
         app.launch()
         logIn()
         for _ in 1...2 {
             goHome()
-            app.terminate()
+            quit()
             app.launch()
             XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
         }
@@ -412,6 +429,13 @@ final class AppTests: XCTestCase {
     // MARK: Helpers
 
     private var result: XCUIElement { app.staticTexts["result"] }
+
+    private func quit() {
+        staysOpen()
+        app.terminate()
+    }
+
+    private func staysOpen() { XCTAssertNotEqual(app.state, .notRunning, "after the test") }
 
     private func logIn() {
         let web = app.webViews.firstMatch

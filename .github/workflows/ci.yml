@@ -107,7 +107,7 @@ jobs:
         run: |
           python3 tools/fake_pebble.py &
           eval xcodebuild "$OPTIONS" -resultBundlePath app.xcresult -only-testing:PebbleUITests test-without-building
-      # Red when a run broke down and so has nothing to report.
+      # Red when the app crashed, or when a run broke down and so has nothing to report.
       - name: Report
         id: report
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
