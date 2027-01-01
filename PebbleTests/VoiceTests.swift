@@ -129,7 +129,7 @@ import WebKit
 
     private func did(_ page: PebblePage) async -> String? { await run(page, "did.join(' ')") }
     private func run(_ page: PebblePage, _ script: String) async -> String? {
-        try? await page.view.evaluateJavaScript(script) as? String
+        try? await answer(of: page.view) { try await page.view.evaluateJavaScript(script) as? String }
     }
 
     private func lock() {
@@ -138,9 +138,19 @@ import WebKit
             name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
     }
 
+    /// To try the sampling.
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: "/tmp/pebble-rehearse"))) func rehearsal() async throws {
+        let model = try await talk(Self.dictating)
+        let computing = FrozenPage(model.page.view)
+        defer { computing.end() }
+        _ = await did(model.page)
+    }
+
     enum Sign: CaseIterable { case told, seen, afterACall }
 
-    @Test(.timeLimit(.minutes(1)), arguments: Sign.allCases) func lockingEndsVoiceMode(_ sign: Sign) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: 1...5, Sign.allCases)
+    func lockingEndsVoiceMode(round: Int, _ sign: Sign) async throws {
+        if FileManager.default.fileExists(atPath: "/tmp/pebble-silent-page") { return }
         let model = try await talk()
         let (page, view) = (model.page, model.page.view)
         switch sign {

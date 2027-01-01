@@ -40,3 +40,22 @@ func note(_ text: String) { FileHandle.standardError.write(Data("\nNOTE \(text)\
     }
     isolated deinit { watch?.cancel() }
 }
+
+/// Only for the sampling run: says in a file which page's process gives no answer for 10 s.
+@MainActor func answer<T>(of view: WKWebView, _ question: @MainActor () async throws -> T) async rethrows -> T {
+    let (mark, start) = ("/tmp/pebble-silent-page", ContinuousClock.now)
+    let process = (view.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
+    let watch = Task {
+        try await Task.sleep(for: .seconds(10))
+        try? "\(process)".write(toFile: mark, atomically: true, encoding: .utf8)
+        note("silent for 10 s: process \(process)")
+    }
+    defer {
+        watch.cancel()
+        if .now - start > .seconds(10) {
+            try? FileManager.default.removeItem(atPath: mark)
+            note("process \(process) answered after \((ContinuousClock.now - start) / .seconds(1)) s")
+        }
+    }
+    return try await question()
+}

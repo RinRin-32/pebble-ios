@@ -41,7 +41,9 @@ import WebKit
     private func loaded(_ view: WKWebView, isBlank: Bool = false) async throws {
         let isThere = "\(isBlank) || location.protocol !== 'about:' && document.readyState === 'complete'"
         while view.isLoading { try await pause() }
-        while try await view.evaluateJavaScript(isThere) as? Bool != true { try await pause() }
+        while try await answer(of: view, { try await view.evaluateJavaScript(isThere) as? Bool }) != true {
+            try await pause()
+        }
     }
 
     /// The app's script adds the button after the page has loaded.
@@ -56,7 +58,7 @@ import WebKit
     }
 
     private func run(_ page: PebblePage, _ script: String) async throws -> String? {
-        try await page.view.evaluateJavaScript(script) as? String
+        try await answer(of: page.view) { try await page.view.evaluateJavaScript(script) as? String }
     }
 
     private func click(_ page: PebblePage) async throws {
@@ -256,7 +258,7 @@ import WebKit
         """
 
     private func did(_ page: PebblePage) async throws -> String? {
-        try await page.view.evaluateJavaScript("did.join(' ')") as? String
+        try await run(page, "did.join(' ')")
     }
 
     @Test(.timeLimit(.minutes(1))) func shortcutsWaitForPebble() async throws {
@@ -301,7 +303,8 @@ import WebKit
         steps.now = "loading the page"
         let page = try await page(Self.shell)
         steps.now = "preparing the page"
-        _ = try await page.view.evaluateJavaScript(
+        _ = try await run(
+            page,
             """
             start();
             TS_APP.newChat = () => {
@@ -309,15 +312,17 @@ import WebKit
               document.getElementById("login-overlay").style.display = "";
               document.querySelector(".composer-voice-btn").hidden = false;
             };
-            1
+            ""
             """)
         steps.now = "the action"
-        let done = try await page.view.callAsyncJavaScript(
-            PebblePage.actionScript,
-            arguments: ["action": "voice", "id": "", "node": "", "number": 1, "milliseconds": milliseconds],
-            contentWorld: .page)
+        let done = try await answer(of: page.view) {
+            try await page.view.callAsyncJavaScript(
+                PebblePage.actionScript,
+                arguments: ["action": "voice", "id": "", "node": "", "number": 1, "milliseconds": milliseconds],
+                contentWorld: .page) as? Bool
+        }
         steps.now = "reading what it did"
-        #expect(done as? Bool == false)
+        #expect(done == false)
         #expect(try await did(page) == before)
     }
 
