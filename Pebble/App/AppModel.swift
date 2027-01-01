@@ -14,6 +14,7 @@ final class AppModel {
     let locator = Locator()
     /// What pebble just did with the location, shown for a moment.
     private(set) var notice: String?
+    @ObservationIgnored private var noticeEnd: Task<Void, Never>?
     /// What iOS allows. The settings show it, and iOS does not tell them about changes.
     private(set) var allowed: Allowed
     @ObservationIgnored private let look: () -> Allowed
@@ -214,11 +215,13 @@ final class AppModel {
         page.perform(.open(chat))
     }
 
-    private func show(_ notice: String) {
+    func show(_ notice: String) {
         self.notice = notice
-        Task {
-            try? await Task.sleep(for: .seconds(5))
-            if self.notice == notice { self.notice = nil }
+        noticeEnd?.cancel()
+        noticeEnd = Task {
+            await phone.noticeTime()
+            // A newer one, also with the same text, stays its whole time.
+            if !Task.isCancelled { self.notice = nil }
         }
     }
 
@@ -303,6 +306,8 @@ struct Allowed: Equatable {
 @MainActor struct Phone {
     var state: @MainActor () -> UIApplication.State = { UIApplication.shared.applicationState }
     var isUnlocked: @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+    /// How long a notice stays.
+    var noticeTime: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
     /// How long to wait before looking again.
     var second: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(1)) }
 }

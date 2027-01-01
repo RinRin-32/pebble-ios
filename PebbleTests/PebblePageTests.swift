@@ -38,8 +38,8 @@ import WebKit
     }
 
     /// Until the page itself is there. `isLoading` alone can be over before that.
-    private func loaded(_ view: WKWebView) async throws {
-        let isThere = "location.protocol !== 'about:' && document.readyState === 'complete'"
+    private func loaded(_ view: WKWebView, isBlank: Bool = false) async throws {
+        let isThere = "\(isBlank) || location.protocol !== 'about:' && document.readyState === 'complete'"
         while view.isLoading { await Task.yield() }
         while try await view.evaluateJavaScript(isThere) as? Bool != true { await Task.yield() }
     }
@@ -61,6 +61,40 @@ import WebKit
 
     private func click(_ page: PebblePage) async throws {
         _ = try await page.view.evaluateJavaScript("document.getElementById('pebble-app-settings').click(); 1")
+    }
+
+    /// Each page kept would keep its web process too.
+    @Test(.timeLimit(.minutes(1))) func aPageGoesWithItsLastUser() async throws {
+        let (defaults, name) = testDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        weak var page: PebblePage?
+        weak var view: WKWebView?
+        do {
+            let model = AppModel(settings: Settings(defaults: defaults))
+            model.page.view.loadHTMLString("<p>pebble</p>", baseURL: nil)
+            try await loaded(model.page.view, isBlank: true)
+            (page, view) = (model.page, model.page.view)
+        }
+        let end = ContinuousClock.now + .seconds(20)
+        while page != nil || view != nil, .now < end { await Task.yield() }
+        #expect(page == nil && view == nil)
+    }
+
+    /// Two uses shortly after each other have the same text.
+    @Test func aSecondNoticeStaysItsWholeTime() async {
+        let (defaults, name) = testDefaults()
+        defer { defaults.removePersistentDomain(forName: name) }
+        var ends: [CheckedContinuation<Void, Never>] = []
+        let phone = Phone(noticeTime: { await withCheckedContinuation { ends.append($0) } })
+        let model = AppModel(settings: Settings(defaults: defaults), phone: phone)
+        model.show("pebble asked where you are")
+        model.show("pebble asked where you are")
+        while ends.count < 2 { await Task.yield() }
+        ends[0].resume()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(model.notice != nil)
+        ends[1].resume()
+        while model.notice != nil { await Task.yield() }
     }
 
     @Test(.timeLimit(.minutes(1))) func settingsButtonInPebblesMenu() async throws {

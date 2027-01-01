@@ -92,7 +92,8 @@ final class PebblePage: NSObject {
     }
 
     private func use(_ view: WKWebView) {
-        view.configuration.userContentController.add(self, contentWorld: Self.world, name: "pebbleApp")
+        view.configuration.userContentController.add(
+            Messages(page: self), contentWorld: Self.world, name: "pebbleApp")
         prepare(view)
         // Pebble places itself around the notch, the keyboard and the home bar.
         view.scrollView.contentInsetAdjustmentBehavior = .never
@@ -341,8 +342,17 @@ extension PebblePage: WKHTTPCookieStoreObserver {
     }
 }
 
-extension PebblePage: WKScriptMessageHandler {
+/// WebKit keeps what gets the messages. The page itself would then never go away, nor its web process.
+@MainActor private final class Messages: NSObject, WKScriptMessageHandler {
+    private weak var page: PebblePage?
+    init(page: PebblePage) { self.page = page }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        page?.receive(message)
+    }
+}
+
+extension PebblePage {
+    fileprivate func receive(_ message: WKScriptMessage) {
         guard message.webView === view, isPebble(message.frameInfo), let body = message.body as? [String: Any]
         else { return }
         if body["settings"] as? Bool == true { openSettings() }
