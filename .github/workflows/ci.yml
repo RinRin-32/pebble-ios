@@ -67,3 +67,39 @@ jobs:
           name: results
           path: "*.xcresult"
           retention-days: 7
+
+  # A trial, not for merging: the same tests on iOS 26, three times.
+  test-ios-26:
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      OPTIONS: >-
+        -project Pebble.xcodeproj -scheme Pebble -derivedDataPath build
+        -destination platform=iOS\ Simulator,name=iPhone\ 17,OS=26.5 -parallel-testing-enabled NO
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        id: build
+        run: eval xcodebuild "$OPTIONS" -quiet build-for-testing
+      - name: Logic tests
+        run: >-
+          eval xcodebuild "$OPTIONS" -enableCodeCoverage YES -resultBundlePath logic.xcresult
+          -only-testing:PebbleTests test-without-building
+      - name: The app against a fake pebble
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python3 tools/fake_pebble.py &
+          eval xcodebuild "$OPTIONS" -resultBundlePath app.xcresult -only-testing:PebbleUITests test-without-building
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: results-ios-26-${{ matrix.run }}
+          path: "*.xcresult"
+          retention-days: 7
