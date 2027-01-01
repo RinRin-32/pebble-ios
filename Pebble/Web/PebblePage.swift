@@ -43,6 +43,7 @@ final class PebblePage: NSObject {
     /// The login cookie came, went or was renewed.
     @ObservationIgnored var loginChanged: () -> Void = {}
     @ObservationIgnored var openOutside: (URL) -> Void = { UIApplication.shared.open($0) }
+    @ObservationIgnored var isLocked: () -> Bool = { false }
     @ObservationIgnored private var address: ServerAddress?
     @ObservationIgnored private var rules: [ObjectIdentifier: NavigationRules] = [:]
     @ObservationIgnored private var lastLogin: String?
@@ -157,6 +158,7 @@ final class PebblePage: NSObject {
         try! String(contentsOf: Bundle.main.url(forResource: name, withExtension: "js")!, encoding: .utf8)
     }
     static let actionScript = script("action")
+    private static let endVoiceScript = script("endvoice")
 
     private func prepare(_ view: WKWebView) {
         view.navigationDelegate = self
@@ -226,10 +228,7 @@ final class PebblePage: NSObject {
 
     /// Turns microphone and camera off and replaces the page with an empty one. False if it hangs.
     private func end(_ view: WKWebView) async -> Bool {
-        _ = await limit.atMost(.seconds(2), "Ending microphone and camera") {
-            await view.setMicrophoneCaptureState(.none)
-            await view.setCameraCaptureState(.none)
-        }
+        await endCapture(view)
         view.stopLoading()
         view.loadHTMLString("", baseURL: nil)
         let (loaded, done) = AsyncStream<Void>.makeStream()
@@ -238,6 +237,36 @@ final class PebblePage: NSObject {
         }
         defer { watch.invalidate() }
         return await limit.atMost(.seconds(5), "Ending the page") { for await _ in loaded { break } }
+    }
+
+    private func endCapture(_ view: WKWebView) async {
+        _ = await limit.atMost(.seconds(2), "Ending microphone and camera") {
+            await view.setMicrophoneCaptureState(.none)
+            await view.setCameraCaptureState(.none)
+        }
+    }
+
+    /// The phone was locked: nothing is recorded or spoken any more. The chat stays as it is.
+    func endVoice() async {
+        if waiting == .voice {
+            waiting = nil
+            // Also when it already waits in the page.
+            actionNumber += 1
+        }
+        let (view, number) = (view, actionNumber)
+        let wasOn = view.microphoneCaptureState != .none
+        async let ended = limit.atMost(.seconds(2), "Ending voice mode") {
+            // An error means that the page went away, and voice mode with it.
+            _ = try? await view.callAsyncJavaScript(
+                Self.endVoiceScript, arguments: ["number": number], in: nil, contentWorld: .page)
+        }
+        await endCapture(view)
+        // A page that hangs, or a newer pebble with another button: the chat opens again without it.
+        guard await !ended, wasOn, view === self.view, !isForgetting, let address else { return }
+        let url = view.url
+        replaceView()
+        trust(address)
+        self.view.load(URLRequest(url: url ?? address.url))
     }
 
     /// The app is in front again, or a call ended.
@@ -252,7 +281,7 @@ final class PebblePage: NSObject {
     @objc nonisolated private func interrupted(_ note: Notification) {
         let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
         guard type == AVAudioSession.InterruptionType.ended.rawValue else { return }
-        Task { @MainActor in wake() }
+        Task { @MainActor in if isLocked() { await endVoice() } else { wake() } }
     }
 
     // MARK: Login

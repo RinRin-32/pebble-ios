@@ -30,6 +30,7 @@ final class AppModel {
     /// what began before must not go on.
     @ObservationIgnored private var visit = 0
     @ObservationIgnored private var lock: (any NSObjectProtocol)?
+    @ObservationIgnored private var lockWatch: Task<Void, Never>?
     /// Logging out, or going to another address. It can take half a minute.
     private(set) var isLeaving = false
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
@@ -78,7 +79,8 @@ final class AppModel {
         settings.shortcutsOff = { [weak self] in self?.stopQuestions(.switchedOff) }
         lock = NotificationCenter.default.addObserver(
             forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.stopQuestions(.locked) } }
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.locked() } }
+        page.isLocked = { !phone.isUnlocked() }
         settings.accessReduced = { [weak self] in self?.device.accessReduced() }
         if page.hasToFinishLogout {
             // Logging out needs it, also when this start does not get further.
@@ -161,6 +163,33 @@ final class AppModel {
         questions.forEach { $0.stop(problem) }
     }
 
+    private func locked() {
+        lockWatch?.cancel()
+        stopQuestions(.locked)
+        // Without the microphone iOS would stop the app before the page is done.
+        var time = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            UIApplication.shared.endBackgroundTask(time)
+            time = .invalid
+        }
+        time = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated(end) }
+        Task {
+            await page.endVoice()
+            end()
+        }
+    }
+
+    /// iOS does not always tell of the lock, so the app also looks while it is behind.
+    private func watchLock() {
+        lockWatch?.cancel()
+        lockWatch = Task { [phone, weak self] in
+            while !Task.isCancelled {
+                guard phone.isUnlocked() else { return self?.locked() ?? () }
+                await phone.second()
+            }
+        }
+    }
+
     private var isOpen: Bool { phone.state() != .background }
 
     /// The calendar, reminders and location are only for the app in front.
@@ -203,6 +232,7 @@ final class AppModel {
         switch phase {
         case .background:
             endBackground()
+            watchLock()
             guard device.isBusy else { return device.suspend() }
             // Some time to finish a request. iOS says when it is over.
             background = UIApplication.shared.beginBackgroundTask { [weak self] in
@@ -210,6 +240,7 @@ final class AppModel {
             }
         case .active:
             endBackground()
+            lockWatch?.cancel()
             allowed = look()
             device.resume()
             page.wake()
@@ -272,6 +303,8 @@ struct Allowed: Equatable {
 @MainActor struct Phone {
     var state: @MainActor () -> UIApplication.State = { UIApplication.shared.applicationState }
     var isUnlocked: @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+    /// How long to wait before looking again.
+    var second: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(1)) }
 }
 
 extension DeviceError {

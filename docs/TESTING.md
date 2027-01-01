@@ -25,7 +25,7 @@ xcrun swift-format lint --strict --recursive Pebble PebbleTests PebbleUITests
 | 5 logs | `logsHoldNoContent` |
 | 6 other people, one occurrence | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `eventsWithOthersSaySo`, `anInvitationFromAMomentAgoCounts`, `onlyTheOneOccurrence` |
 | 7 location | `locationIsOffAtFirst`, `onlyTheAreaUnlessExact`, `notInTheBackground`, `leftMeanwhile`, `theTownIsFoundByTheArea`, `aSlowNameDoesNotHoldThePosition`, `everyUseIsShown`, `placesAreNearAndSorted`, `testLocation` |
-| 8 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `aSavedChangeIsNotReportedAsStopped`, `whatMayBeSavedIsNeverNotDone`, `aSavedChangeIsAnsweredHoweverLong`, `aFailedChangeLeavesNothingBehind`, `aListMayGoAwayAtAnyMoment`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `aQuestionNeverUsesAnOldLogin`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar` |
+| 8 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `aSavedChangeIsNotReportedAsStopped`, `whatMayBeSavedIsNeverNotDone`, `aSavedChangeIsAnsweredHoweverLong`, `aFailedChangeLeavesNothingBehind`, `aListMayGoAwayAtAnyMoment`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `aQuestionNeverUsesAnOldLogin`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar`, `lockingEndsVoiceMode`, `anotherAppDoesNotEndVoiceMode`, `lockingEndsTheMicrophoneWithoutVoiceMode`, `voiceModeThatStaysGoesWithItsPage`, `lockingForgetsVoiceModeThatWaits` |
 | 9 Siri and shortcuts | `approvalsAreLeftToTheApp`, `onlyKnownCalls`, `askingNeedsAnUnlockedPhone`, `shortcutsNeedTheirSwitchAndALogin`, `aRunningQuestionStops`, `aLockedPhoneAsksNothing`, `aNewerActionReplacesVoiceMode`, `voiceModeDoesNotStartLate`, `aLostAnswerIsNotAskedTwice` |
 | 10 only in front | `connectsOnlyInFront`, `aQuestionFromBehindGetsNothingOfThePhone`, `notInTheBackground` |
 
@@ -37,8 +37,11 @@ The simulator cannot show these. Install the app with your own team in
 1. **Voice mode**: start it, allow the microphone, talk. The reply comes from the
    loudspeaker and does not interrupt itself. Talk over it: it stops.
 2. **Camera** in voice mode, front and back.
-3. **Background**: during voice mode, go to the Home Screen and lock the phone. The
-   conversation should go on; note it if it does not.
+3. **Another app and the lock**: during voice mode, go to the Home Screen: the
+   conversation should go on; note it if it does not. Then lock the phone, with a
+   passcode set: after about 10 seconds the reply stops and the orange dot of the
+   microphone is gone. Note how long it took. Unlock: the chat is there, without voice
+   mode. Once more with pebble in front, and once locking during a call.
 4. **A call** during voice mode, answered and declined. Afterwards it hears and
    speaks again.
 5. **Photos and files**: attach one from the library, one from the camera, a PDF.

@@ -183,7 +183,7 @@ private final class FakeServer: URLProtocol {
         return AppModel(
             settings: settings, data: FakeData([login]), limit: Limit { _, _ in },
             look: { Allowed(entries: [.event], location: false) },
-            phone: Phone(state: { [unowned self] in state }, isUnlocked: { [unowned self] in isUnlocked }),
+            phone: Phone(state: { [unowned self] in state }, isUnlocked: { [weak self] in self?.isUnlocked ?? true }),
             web: FakeServer.session(server))
     }
 

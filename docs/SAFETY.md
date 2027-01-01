@@ -30,6 +30,12 @@
    microphone, and removes the login once more. If iOS does not answer, the app
    says that it could not log out and uses the login no longer. At the next start
    an old login is removed before anything else.
+   Locking the phone ends voice mode: microphone, camera, sound and connection. It does
+   not start again after unlocking, and the chat stays. Going to another app ends
+   nothing. iOS does not tell of the lock itself, only that the phone's data gets closed:
+   about 10 seconds later, or later still if the passcode is not asked for at once. Until
+   then voice mode goes on, also through a short lock. Without a passcode iOS never says
+   it, and voice mode goes on while the phone is locked.
 9. Siri and shortcuts are off until switched on. They work only with the phone
    itself unlocked, and never answer an approval: a chat that needs one opens in the
    app. A question ends when the phone locks, on a logout, with a new address and
