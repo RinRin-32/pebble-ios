@@ -76,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [1]
+        run: [2, 3]
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       OPTIONS: >-
