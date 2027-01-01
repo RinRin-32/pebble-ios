@@ -19,6 +19,7 @@ import XCTest
     private var defaults: UserDefaults!
     private var suite = ""
     private var isUnlocked = true
+    private var state = UIApplication.State.active
     private var looks = 0
     private var onLook: () -> Void = {}
     private var timesAsked = 0
@@ -126,6 +127,7 @@ import XCTest
         let settings = Settings(defaults: defaults)
         settings.shortcuts = true
         let phone = Phone(
+            state: { [weak self] in self?.state ?? .active },
             isUnlocked: { [weak self] in
                 self?.looks += 1
                 self?.onLook()
@@ -289,8 +291,16 @@ import XCTest
         try stopsLooking(model)
         watch.lock()
         isUnlocked = false
+        try start(kind, in: model.page)
+        try untilNot("late start off") { model.page.isRecording }
+        XCTAssert(run(model.page, "String(track.muted || track.readyState == 'ended')") == "true")
+        XCTAssert(model.page.view === view)
+        XCTAssertFalse(watch.stoodStill(), watch.verdict)
+    }
+
+    private func start(_ kind: String, in page: PebblePage) throws {
         _ = run(
-            model.page,
+            page,
             """
             window.did = [];
             navigator.mediaDevices.getUserMedia({ \(kind): true }).then((got) => {
@@ -298,10 +308,27 @@ import XCTest
               did.push("started");
             }); ''
             """)
-        try untilNot("late start") { did(model.page) != "started" }
-        try untilNot("late start off") { model.page.isRecording }
-        XCTAssert(run(model.page, "String(track.muted || track.readyState == 'ended')") == "true")
-        XCTAssert(model.page.view === view)
+        try untilNot("late start") { did(page) != "started" }
+    }
+
+    /// Then the phone is locked, and iOS does not tell.
+    func testWhatStartsBehindWhileUnlockedIsWatchedAudio() throws {
+        try whatStartsBehindWhileUnlockedIsWatched("audio")
+    }
+    func testWhatStartsBehindWhileUnlockedIsWatchedVideo() throws {
+        try whatStartsBehindWhileUnlockedIsWatched("video")
+    }
+    private func whatStartsBehindWhileUnlockedIsWatched(_ kind: String) throws {
+        let model = try model("<p>The chat</p>")
+        let page = model.page
+        try untilNot("page ready") { page.view.isLoading }
+        state = .background
+        try stopsLooking(model)
+        try start(kind, in: page)
+        try untilNot("recording") { !page.isRecording }
+        watch.lock()
+        isUnlocked = false
+        try untilNot("off after the lock") { page.isRecording }
         XCTAssertFalse(watch.stoodStill(), watch.verdict)
     }
 

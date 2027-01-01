@@ -28,7 +28,7 @@ struct Ask: Sendable {
         return await withTaskGroup(of: Outcome?.self) { group in
             group.addTask { (try? await wait(for: chat)).flatMap { $0 }.map { .answered($0, chat) } ?? .later(chat) }
             group.addTask {
-                try? await Task.sleep(for: patience)
+                try? await pause(for: patience)
                 return .later(chat)
             }
             group.addTask {

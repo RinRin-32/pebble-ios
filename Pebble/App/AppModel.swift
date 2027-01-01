@@ -90,6 +90,7 @@ final class AppModel {
         }
         page.isLocked = { !phone.isUnlocked() }
         page.endedLocked = { [weak self] in self?.locked() }
+        page.captureBegan = { [weak self] in self?.watchAgain() }
         settings.accessReduced = { [weak self] in self?.device.accessReduced() }
         if page.hasToFinishLogout {
             // Logging out needs it, also when this start does not get further.
@@ -211,6 +212,11 @@ final class AppModel {
         lockWatch = timer
         RunLoop.main.add(timer, forMode: .common)
         lookForLock()
+    }
+
+    /// Something is recorded that began behind, perhaps after the app stopped looking.
+    private func watchAgain() {
+        if phone.state() == .background, lockWatch?.isValid != true { watchLock() }
     }
 
     private func stopLooking() {
@@ -365,7 +371,7 @@ struct Allowed: Equatable {
         UIApplication.shared.beginBackgroundTask(expirationHandler: $0)
     }
     /// How long a notice stays.
-    var noticeTime: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
+    var noticeTime: @MainActor () async -> Void = { try? await pause(for: .seconds(5)) }
     /// Seconds until the app looks again whether the phone is locked.
     var lookAgain: TimeInterval = 1
     /// Seconds until the app in front looks again whether the login has changed.

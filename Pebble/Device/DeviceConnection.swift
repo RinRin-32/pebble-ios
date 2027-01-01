@@ -19,7 +19,7 @@ final class DeviceConnection {
         /// The login for an address, or nil. Asked for before each attempt and not kept.
         var login: @MainActor (ServerAddress) async -> String?
         var connect: @MainActor (ServerAddress, String) -> any DeviceSocket = { WebSocket(address: $0, cookie: $1) }
-        var sleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+        var sleep: @MainActor (Duration) async -> Void = { try? await pause(for: $0) }
         var now: @MainActor () -> ContinuousClock.Instant = { .now }
     }
 
@@ -84,7 +84,7 @@ final class DeviceConnection {
     func settled(within time: Duration) async {
         let end = ContinuousClock.now + time
         while state == .connecting || (state == .off && loop != nil), .now < end, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await pause(for: .milliseconds(50))
         }
     }
 
@@ -155,7 +155,7 @@ final class DeviceConnection {
                 appVersion: Bundle.main.version, status: status),
             on: socket)
         let heartbeat = Task { [weak self] in
-            while (try? await Task.sleep(for: .seconds(30))) != nil { self?.check() }
+            while (try? await pause(for: .seconds(30))) != nil { self?.check() }
         }
         defer { heartbeat.cancel() }
 

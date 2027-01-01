@@ -46,6 +46,8 @@ final class PebblePage: NSObject {
     @ObservationIgnored var isLocked: () -> Bool = { false }
     /// A call ended while the phone is locked.
     @ObservationIgnored var endedLocked: () -> Void = {}
+    /// The microphone or the camera went on, with the phone unlocked.
+    @ObservationIgnored var captureBegan: () -> Void = {}
     @ObservationIgnored private var address: ServerAddress?
     @ObservationIgnored private var rules: [ObjectIdentifier: NavigationRules] = [:]
     @ObservationIgnored private var lastLogin: String?
@@ -125,7 +127,8 @@ final class PebblePage: NSObject {
 
     /// Also what starts only after the lock goes off again.
     private func captureChanged(_ state: WKMediaCaptureState) {
-        if state == .active, isLocked() { endedLocked() }
+        guard state == .active else { return }
+        if isLocked() { endedLocked() } else { captureBegan() }
     }
 
     /// A page that hangs would stay on the screen, so it goes together with its view.
@@ -361,7 +364,17 @@ final class PebblePage: NSObject {
 
     private func readLogin(for address: ServerAddress) async -> String? {
         guard !isForgetting, !couldNotLogOut else { return nil }
-        let cookies = await data.allCookies()
+        let work = Task { await data.allCookies() }
+        // WebKit may never answer. Then there is no login for now, and nothing waits for it.
+        guard await limit.atMost(.seconds(10), "Reading the login", { _ = await work.value }) else {
+            // If it answers after all, the login is known then.
+            Task { [weak self] in
+                _ = await work.value
+                await self?.readLogin()
+            }
+            return nil
+        }
+        let cookies = await work.value
         // Logging out may have begun while WebKit looked.
         guard !isForgetting, !couldNotLogOut else { return nil }
         return cookies.first(where: address.isLogin).map { "\($0.name)=\($0.value)" }

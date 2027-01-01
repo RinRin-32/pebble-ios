@@ -249,6 +249,35 @@ import WebKit
         #expect(data.cookies.isEmpty)
     }
 
+    /// WebKit does not say which cookies there are: for now there is no login, and nothing waits for
+    /// it. If it answers after all, the connection and the share sheet hear of the login.
+    @Test(.timeLimit(.minutes(1))) func withoutAnAnswerThereIsNoLogin() async throws {
+        let data = FakeData([login()])
+        let settings = Settings(defaults: defaults)
+        settings.use(old)
+        settings.shortcuts = true
+        let model = AppModel(settings: settings, data: data, limit: noTime)
+        model.page.trust(old)
+        data.answers = 0
+        var ends: [String] = []
+        let work = [
+            Task { ends.append(await model.page.login(for: old) ?? "no login") },
+            Task { do { _ = try await model.ask("Hello") } catch { ends.append("\(error)") } },
+        ]
+        func wait(while waits: () -> Bool) async throws {
+            let end = ContinuousClock.now + .seconds(5)
+            while waits(), .now < end { try await pause() }
+        }
+        try await wait { ends.count < 2 }
+        #expect(Set(ends) == ["no login", "\(AskProblem.loggedOut)"])
+        var changes = 0
+        model.page.loginChanged = { changes += 1 }
+        data.answerAll()
+        for task in work { await task.value }
+        try await wait { changes == 0 }
+        #expect(changes == 1 && model.page.hasLogin)
+    }
+
     /// The page may have renewed the login while it ended.
     @Test(.timeLimit(.minutes(1))) func theLoginIsRemovedAgainAfterThePageEnded() async throws {
         let data = FakeData([login()])

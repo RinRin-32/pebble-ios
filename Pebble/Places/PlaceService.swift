@@ -47,7 +47,7 @@ struct PlaceService: Sendable {
         let (answers, answer) = AsyncStream.makeStream(of: String?.self)
         let look = Task { answer.yield(await store.name(of: coordinate)) }
         let clock = Task {
-            try? await Task.sleep(for: nameLimit)
+            try? await pause(for: nameLimit)
             answer.yield(nil)
         }
         defer {
