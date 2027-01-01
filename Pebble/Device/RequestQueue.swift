@@ -62,7 +62,7 @@ final class RequestQueue {
         running = (request, work)
         (answered, refused) = (false, false)
         let clock = Task {
-            guard (try? await pause(for: request.deadline - .now)) != nil else { return }
+            guard (try? await pause(until: request.deadline)) != nil else { return }
             answer(request, .failure(.timeout))
             work.cancel()
         }
