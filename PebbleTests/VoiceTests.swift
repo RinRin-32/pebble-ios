@@ -13,6 +13,8 @@ import XCTest
 /// perhaps because a waiting Swift task was not run again. So these turn the main run loop
 /// themselves, which also empties the main queue, and each wait ends by the clock.
 @MainActor final class VoiceTests: XCTestCase {
+    override nonisolated func setUpWithError() throws { try MainActor.assumeIsolated { try WebKitStart.wait() } }
+
     private let address = try! ServerAddress("http://localhost:59999")
     private var defaults: UserDefaults!
     private var suite = ""
