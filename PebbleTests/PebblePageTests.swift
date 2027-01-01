@@ -40,8 +40,8 @@ import WebKit
     /// Until the page itself is there. `isLoading` alone can be over before that.
     private func loaded(_ view: WKWebView, isBlank: Bool = false) async throws {
         let isThere = "\(isBlank) || location.protocol !== 'about:' && document.readyState === 'complete'"
-        while view.isLoading { await Task.yield() }
-        while try await view.evaluateJavaScript(isThere) as? Bool != true { await Task.yield() }
+        while view.isLoading { try await pause() }
+        while try await view.evaluateJavaScript(isThere) as? Bool != true { try await pause() }
     }
 
     /// The app's script adds the button after the page has loaded.
@@ -52,7 +52,7 @@ import WebKit
     }
 
     private func untilButton(_ page: PebblePage) async throws {
-        while try await run(page, "document.getElementById('pebble-app-settings')?.id") == nil { await Task.yield() }
+        while try await run(page, "document.getElementById('pebble-app-settings')?.id") == nil { try await pause() }
     }
 
     private func run(_ page: PebblePage, _ script: String) async throws -> String? {
@@ -76,12 +76,12 @@ import WebKit
             (page, view) = (model.page, model.page.view)
         }
         let end = ContinuousClock.now + .seconds(20)
-        while page != nil || view != nil, .now < end { await Task.yield() }
+        while page != nil || view != nil, .now < end { try await pause() }
         #expect(page == nil && view == nil)
     }
 
     /// Two uses shortly after each other have the same text.
-    @Test func aSecondNoticeStaysItsWholeTime() async {
+    @Test func aSecondNoticeStaysItsWholeTime() async throws {
         let (defaults, name) = testDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
         var ends: [CheckedContinuation<Void, Never>] = []
@@ -89,12 +89,12 @@ import WebKit
         let model = AppModel(settings: Settings(defaults: defaults), phone: phone)
         model.show("pebble asked where you are")
         model.show("pebble asked where you are")
-        while ends.count < 2 { await Task.yield() }
+        while ends.count < 2 { try await pause() }
         ends[0].resume()
         for _ in 0..<20 { await Task.yield() }
         #expect(model.notice != nil)
         ends[1].resume()
-        while model.notice != nil { await Task.yield() }
+        while model.notice != nil { try await pause() }
     }
 
     @Test(.timeLimit(.minutes(1))) func settingsButtonInPebblesMenu() async throws {
@@ -102,14 +102,14 @@ import WebKit
         var opened = false
         page.openSettings = { opened = true }
         try await click(page)
-        while !opened { await Task.yield() }
+        while !opened { try await pause() }
     }
 
     /// Whenever the list can be seen, "App settings" is in it, once and with the person's own pages.
     @Test(.timeLimit(.minutes(1))) func settingsButtonCanBeSeen() async throws {
         let page = try await pageWithButton()
         page.view.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
-        while try await run(page, "String(innerWidth)") != "390" { await Task.yield() }
+        while try await run(page, "String(innerWidth)") != "390" { try await pause() }
         let seen = """
             (() => {
               const found = document.querySelectorAll("#pebble-app-settings");
@@ -131,10 +131,10 @@ import WebKit
     @Test(.timeLimit(.minutes(1))) func settingsButtonComesWithALateList() async throws {
         let late = Self.html.replacing("window.frame = new", with: "window.begin = () => window.frame = new")
         let page = try await page(late)
-        while page.hasMenu { await Task.yield() }
+        while page.hasMenu { try await pause() }
         _ = try await run(page, "begin(); ''")
         try await untilButton(page)
-        while !page.hasMenu { await Task.yield() }
+        while !page.hasMenu { try await pause() }
         _ = try await run(page, "frame.open(); ''")
         #expect(try await run(page, "String(document.querySelectorAll('.set-box #pebble-app-settings').length)") == "1")
     }
@@ -144,7 +144,7 @@ import WebKit
         .timeLimit(.minutes(1)), arguments: ["<div class='rail-scroll'></div>", "<dialog class='settings'></dialog>"])
     func withoutPebblesSettingsTheAppHasAButton(html: String) async throws {
         let page = try await page("<body>\(html)</body>")
-        while page.hasMenu { await Task.yield() }
+        while page.hasMenu { try await pause() }
     }
 
     @Test(.timeLimit(.minutes(1))) func otherSitesCannotUseTheApp() async throws {
@@ -157,7 +157,7 @@ import WebKit
         page.trust(try ServerAddress("https://pebble.example.com"))
         try await click(page)
         // Messages arrive in order, so the first click would have been counted by now.
-        while opened == 0 { await Task.yield() }
+        while opened == 0 { try await pause() }
         #expect(opened == 1)
     }
 
@@ -176,14 +176,14 @@ import WebKit
         let page = try await page(html)
         page.view.frame = CGRect(x: 0, y: 0, width: 300, height: 600)
         _ = try await page.view.evaluateJavaScript("window.open('/popup'); 1")
-        while page.popup == nil { await Task.yield() }
+        while page.popup == nil { try await pause() }
         let popup = try #require(page.popup).view
         popup.stopLoading()
         popup.frame = page.view.frame
         popup.loadHTMLString(html, baseURL: URL(string: "https://pebble.example.com"))
         for view in [page.view, popup] {
             try await loaded(view)
-            while view.scrollView.maximumZoomScale != 1 { await Task.yield() }
+            while view.scrollView.maximumZoomScale != 1 { try await pause() }
             #expect(view.scrollView.minimumZoomScale == 1)
             let styles = try await view.evaluateJavaScript(
                 """
@@ -210,7 +210,7 @@ import WebKit
         try await loaded(page.view)
         // Scripts of the app count as a tap. It comes last, so the others would be there too.
         _ = try await page.view.evaluateJavaScript("window.open('https://example.com/tap'); 1")
-        while !opened.contains(where: { $0.path() == "/tap" }) { await Task.yield() }
+        while !opened.contains(where: { $0.path() == "/tap" }) { try await pause() }
         #expect(opened.map { $0.path() } == ["/tap"])
         #expect(page.popup == nil)
     }
@@ -223,9 +223,9 @@ import WebKit
         page.load(address)
         #expect(!preferences.isFraudulentWebsiteWarningEnabled)
         page.view.load(URLRequest(url: address.url.appending(path: "v1/api/auth/oidc/authorize")))
-        while !preferences.isFraudulentWebsiteWarningEnabled { await Task.yield() }
+        while !preferences.isFraudulentWebsiteWarningEnabled { try await pause() }
         page.view.load(URLRequest(url: address.url))
-        while preferences.isFraudulentWebsiteWarningEnabled { await Task.yield() }
+        while preferences.isFraudulentWebsiteWarningEnabled { try await pause() }
     }
 
     @Test(.timeLimit(.minutes(1))) func aClosedWindowEndsItsSignIn() async throws {
@@ -235,7 +235,7 @@ import WebKit
         page.view.loadHTMLString("<p>pebble</p>", baseURL: URL(string: "http://localhost:59999"))
         try await loaded(page.view)
         _ = try await page.view.evaluateJavaScript("window.open('http://localhost:59999/v1/api/mcp/oauth/start'); 1")
-        while !preferences.isFraudulentWebsiteWarningEnabled { await Task.yield() }
+        while !preferences.isFraudulentWebsiteWarningEnabled { try await pause() }
         #expect(page.popup != nil)
         page.popup = nil
         #expect(!preferences.isFraudulentWebsiteWarningEnabled)
@@ -264,7 +264,7 @@ import WebKit
         page.perform(.open(Chat(id: "c'1", node: "n")))
         #expect(try await did(page) == "")
         _ = try await page.view.evaluateJavaScript("start(); 1")
-        while try await did(page) == "" { await Task.yield() }
+        while try await did(page) == "" { try await pause() }
         #expect(try await did(page) == "interactive,c'1,n")
     }
 
@@ -273,9 +273,9 @@ import WebKit
         page.perform(.voice)
         page.perform(.voice)
         _ = try await page.view.evaluateJavaScript("start(); 1")
-        while try await did(page) == "" { await Task.yield() }
+        while try await did(page) == "" { try await pause() }
         _ = try await page.view.evaluateJavaScript("document.querySelector('.composer-voice-btn').hidden = false; 1")
-        while try await did(page) == "new" { await Task.yield() }
+        while try await did(page) == "new" { try await pause() }
         #expect(try await did(page) == "new voice")
     }
 
@@ -285,19 +285,22 @@ import WebKit
         let page = try await page(Self.shell)
         page.perform(.voice)
         while waits, try await page.view.evaluateJavaScript("window.pebbleAppAction ?? 0") as? Int != 1 {
-            await Task.yield()
+            try await pause()
         }
         page.perform(.open(Chat(id: "c", node: "n")))
         _ = try await page.view.evaluateJavaScript(
             "document.querySelector('.composer-voice-btn').hidden = false; start(); 1")
-        while try await did(page) == "" { await Task.yield() }
+        while try await did(page) == "" { try await pause() }
         #expect(try await did(page) == "interactive,c,n")
     }
 
     /// Asleep too long, or logged out while it waits for the button.
     @Test(.timeLimit(.minutes(1)), arguments: [(0, ""), (60_000, "new")])
     func voiceModeDoesNotStartLate(milliseconds: Int, before: String) async throws {
+        let steps = Steps("voiceModeDoesNotStartLate(\(milliseconds))")
+        steps.now = "loading the page"
         let page = try await page(Self.shell)
+        steps.now = "preparing the page"
         _ = try await page.view.evaluateJavaScript(
             """
             start();
@@ -308,10 +311,12 @@ import WebKit
             };
             1
             """)
+        steps.now = "the action"
         let done = try await page.view.callAsyncJavaScript(
             PebblePage.actionScript,
             arguments: ["action": "voice", "id": "", "node": "", "number": 1, "milliseconds": milliseconds],
             contentWorld: .page)
+        steps.now = "reading what it did"
         #expect(done as? Bool == false)
         #expect(try await did(page) == before)
     }

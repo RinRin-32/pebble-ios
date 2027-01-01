@@ -185,7 +185,7 @@ extension AskTests {
 }
 
 extension LogoutTests {
-    @Test(.timeLimit(.minutes(1))) func theShareSheetHasTheLoginOnlyWhileItIsOn() async {
+    @Test(.timeLimit(.minutes(1))) func theShareSheetHasTheLoginOnlyWhileItIsOn() async throws {
         let settings = Settings(defaults: defaults)
         settings.use(old)
         let data = FakeData([login()])
@@ -205,7 +205,7 @@ extension LogoutTests {
         // Even if WebKit does not answer.
         data.answers = 0
         let logout = Task { await model.logOut() }
-        while SharedLogin.read() != nil { await Task.yield() }
+        while SharedLogin.read() != nil { try await pause() }
         data.answerAll()
         await logout.value
         #expect(SharedLogin.read() == nil)

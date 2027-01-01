@@ -98,7 +98,7 @@ import WebKit
             isUnlocked: { [weak self] in
                 self?.looks += 1
                 return self?.isUnlocked ?? true
-            }, second: { await Task.yield() })
+            }, second: { try? await pause() })
         let model = AppModel(settings: settings, phone: phone)
         settings.use(address)
         model.page.trust(address)
@@ -123,19 +123,13 @@ import WebKit
         let end = ContinuousClock.now + .seconds(25)
         while await waits() {
             guard .now < end else { throw TooSlow() }
-            await Task.yield()
+            try await pause()
         }
     }
 
     private func did(_ page: PebblePage) async -> String? { await run(page, "did.join(' ')") }
     private func run(_ page: PebblePage, _ script: String) async -> String? {
         try? await page.view.evaluateJavaScript(script) as? String
-    }
-
-    /// It has to end: the simulator keeps the process otherwise.
-    private func freeze(_ view: WKWebView) {
-        view.evaluateJavaScript(
-            "const end = Date.now() + 45000; while (Date.now() < end) {}; 1", completionHandler: nil)
     }
 
     private func lock() {
@@ -204,7 +198,8 @@ import WebKit
     @Test(.timeLimit(.minutes(1))) func aFrozenPageIsReplacedAndGoes() async throws {
         let model = try await talk(Self.dictating)
         weak let frozen = model.page.view
-        freeze(model.page.view)
+        let computing = FrozenPage(model.page.view)
+        defer { computing.end() }
         let start = ContinuousClock.now
         await model.page.endVoice()
         #expect(.now - start < .seconds(20))

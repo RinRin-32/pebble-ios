@@ -166,16 +166,16 @@ import WebKit
     }
 
     /// The first one ends early because of the second, which gets no answer.
-    @Test(.timeLimit(.minutes(1))) func ofTwoLogoutsNoneIsDoneWithoutAnAnswer() async {
+    @Test(.timeLimit(.minutes(1))) func ofTwoLogoutsNoneIsDoneWithoutAnAnswer() async throws {
         let data = FakeData([login()])
         data.answers = 0
         var limits: [@MainActor () -> Void] = []
         let removal = removal(data, Limit { _, action in limits.append(action) })
         let first = Task { await removal.begin(old) }
-        while limits.count < 1 { await Task.yield() }
+        while limits.count < 1 { try await pause() }
         for _ in 0..<50 { await Task.yield() }
         let second = Task { await removal.begin(old) }
-        while limits.count < 2 { await Task.yield() }
+        while limits.count < 2 { try await pause() }
         for _ in 0..<50 { await Task.yield() }
         data.answerFirst()
         #expect(await !first.value)
@@ -186,13 +186,13 @@ import WebKit
     }
 
     /// A second tap while the first one works.
-    @Test(.timeLimit(.minutes(1))) func aSecondLogoutIsIgnored() async {
+    @Test(.timeLimit(.minutes(1))) func aSecondLogoutIsIgnored() async throws {
         let data = FakeData([login()])
         let model = model(data, muchTime)
         var asked = 0
         data.answers = 0
         let first = Task { await model.use(new) }
-        while !model.isLeaving { await Task.yield() }
+        while !model.isLeaving { try await pause() }
         data.asked = { asked += 1 }
         await model.logOut()
         await model.use(old)
@@ -255,7 +255,7 @@ import WebKit
         let page = PebblePage(defaults: defaults, data: data)
         page.trust(old)
         page.view.loadHTMLString("<p>old</p>", baseURL: old.url)
-        while page.view.isLoading { await Task.yield() }
+        while page.view.isLoading { try await pause() }
         var pages: [URL?] = []
         data.asked = {
             pages.append(page.view.url)
@@ -279,19 +279,15 @@ import WebKit
         #expect(data.cookies.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aFrozenPageGoesAway() async {
+    @Test(.timeLimit(.minutes(1))) func aFrozenPageGoesAway() async throws {
         let data = FakeData([login()])
         let page = PebblePage(defaults: defaults, data: data)
         page.trust(old)
         page.view.loadHTMLString("<p>old</p>", baseURL: old.url)
-        while page.view.isLoading { await Task.yield() }
+        while page.view.isLoading { try await pause() }
         let frozen = page.view
-        // It has to end: the simulator keeps the process otherwise.
-        Task {
-            _ = try? await frozen.evaluateJavaScript(
-                "const end = Date.now() + 40000; while (Date.now() < end) {}; 1")
-        }
-        await Task.yield()
+        let computing = FrozenPage(frozen)
+        defer { computing.end() }
         #expect(await page.forget())
         #expect(page.view !== frozen)
         #expect(data.cookies.isEmpty)
@@ -308,17 +304,35 @@ import WebKit
             page.trust(old)
             var changes = 0
             page.loginChanged = { changes += 1 }
+            let other = Listener()
+            store.add(other)
+            defer { store.remove(other) }
             data.cookies = [login()]
+            let start = ContinuousClock.now
             await store.setCookie(cookie)
-            let end = ContinuousClock.now + .seconds(5)
-            while changes == 0, .now < end { await Task.yield() }
+            while changes == 0, .now - start < .seconds(5) { try await pause() }
             #expect(changes > 0, "page \(turn)")
+            if changes == 0 {
+                // It has failed. Late, never, or only our page?
+                while changes == 0, .now - start < .seconds(20) { try await pause() }
+                let isThere = await store.allCookies().contains { $0.name == "other" }
+                note(
+                    "page \(turn) told: \(changes > 0), another listener told: \(other.told), cookie is there: \(isThere), "
+                        + "after \((ContinuousClock.now - start) / .seconds(1)) s")
+                await store.deleteCookie(cookie)
+                return
+            }
             await store.deleteCookie(cookie)
         }
     }
 
+    @MainActor private final class Listener: NSObject, WKHTTPCookieStoreObserver {
+        var told = false
+        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { told = true }
+    }
+
     /// The app started with a login and never saw it change.
-    @Test(.timeLimit(.minutes(1))) func aLogoutIsNoticedAfterANewStart() async {
+    @Test(.timeLimit(.minutes(1))) func aLogoutIsNoticedAfterANewStart() async throws {
         let data = FakeData([login()])
         let page = PebblePage(defaults: defaults, data: data)
         page.trust(old)
@@ -327,7 +341,7 @@ import WebKit
         page.loginChanged = { changes += 1 }
         data.cookies = []
         page.cookiesDidChange(in: page.view.configuration.websiteDataStore.httpCookieStore)
-        while changes == 0 { await Task.yield() }
+        while changes == 0 { try await pause() }
         #expect(await page.login(for: old) == nil)
     }
 }

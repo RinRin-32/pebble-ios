@@ -172,6 +172,10 @@ func testDefaults() -> (UserDefaults, name: String) {
     return (UserDefaults(suiteName: name)!, name)
 }
 
+/// Between two looks at something a test waits for. `Task.yield()` would keep the main thread busy,
+/// which WebKit needs for its answers, and would go on after the test's time is up. This throws then.
+func pause() async throws { try await Task.sleep(for: .milliseconds(15)) }
+
 /// A new window that starts a login does not open the main page to other sites.
 @Test func signingInStaysInItsWindow() throws {
     var rules = NavigationRules(address: try ServerAddress("https://pebble.example.com"))
