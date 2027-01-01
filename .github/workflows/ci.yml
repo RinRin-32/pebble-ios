@@ -1,8 +1,6 @@
 name: ci
 on:
   pull_request:
-  push:
-    branches: [main]
 permissions:
   contents: read
 concurrency:
@@ -30,40 +28,50 @@ jobs:
       - name: No private names or addresses
         run: python3 tools/check_private.py
 
-  test:
+  # One measuring run, never to be merged: where do the logic tests hang, and is it PR 10?
+  measure:
     runs-on: xcode-27
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
-      OPTIONS: >-
-        -project Pebble.xcodeproj -scheme Pebble -derivedDataPath build
-        -destination platform=iOS\ Simulator,name=iPhone\ 17 -parallel-testing-enabled NO
+      OUT: ${{ github.workspace }}/measured
+      ERASE: "yes"
+      SUDO: sudo -n
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Format
-        run: xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTests PebbleUITests
-      # Warnings are errors, set in Config/Pebble.xcconfig. Signed ad hoc, without an
-      # account: the shared keychain entry needs the entitlements.
-      - name: Build
-        id: build
-        run: eval xcodebuild "$OPTIONS" -quiet build-for-testing
-      - name: Logic tests
-        run: >-
-          eval xcodebuild "$OPTIONS" -enableCodeCoverage YES -resultBundlePath logic.xcresult
-          -only-testing:PebbleTests test-without-building
-      # Also when a logic test failed, to learn both at once. The job still fails.
-      - name: The app against a fake pebble
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          python3 tools/fake_pebble.py &
-          eval xcodebuild "$OPTIONS" -resultBundlePath app.xcresult -only-testing:PebbleUITests test-without-building
-      - name: Coverage
-        run: xcrun xccov view --report --only-targets logic.xcresult | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr10
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: results
-          path: "*.xcresult"
-          retention-days: 7
+          persist-credentials: false
+          ref: main
+          path: main
+      - name: Build both
+        run: |
+          for one in main pr10; do
+            (cd $one && xcodebuild -project Pebble.xcodeproj -scheme Pebble -derivedDataPath build \
+              -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO -quiet build-for-testing)
+          done
+          sim=$(xcrun simctl list devices available | grep -m1 -E '^ +iPhone 17 \(' | grep -oE '[0-9A-F-]{36}')
+          echo "SIM=$sim" >> "$GITHUB_ENV"
+      - name: Logins
+        run: |
+          python3 pr10/tools/fake_pebble.py >/dev/null 2>&1 &
+          bash pr10/measure.sh logins pr10 "$SIM" 330 -only-testing:PebbleTests/LoginNewsTests
+      - name: main
+        if: ${{ !cancelled() }}
+        run: bash pr10/measure.sh main-1 main "$SIM" 420 -only-testing:PebbleTests
+      - name: PR 10
+        if: ${{ !cancelled() }}
+        run: bash pr10/measure.sh pr10 pr10 "$SIM" 420 -only-testing:PebbleTests -skip-testing:PebbleTests/LoginNewsTests
+      - name: main again
+        if: ${{ !cancelled() }}
+        run: bash pr10/measure.sh main-2 main "$SIM" 420 -only-testing:PebbleTests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: measured
+          path: measured
+          retention-days: 3
