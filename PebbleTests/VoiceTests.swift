@@ -160,7 +160,10 @@ import WebKit
     /// Holds the main queue, as seen in CI: the run loop goes on, but no task and nothing sent to the queue.
     private func holdTheQueue(while waits: () -> Bool) {
         let end = ContinuousClock.now + .seconds(8)
-        while waits(), .now < end { RunLoop.main.run(mode: .default, before: .now + 0.05) }
+        // What the test itself touches is let go each time, or it would keep a page alive.
+        while autoreleasepool(invoking: waits), .now < end {
+            autoreleasepool { _ = RunLoop.main.run(mode: .default, before: .now + 0.05) }
+        }
     }
 
     enum Sign: CaseIterable { case told, seen, afterACall }
@@ -258,12 +261,12 @@ import WebKit
         screen.view.frame = window.bounds
         screen.view.layoutIfNeeded()
         try await untilNot { frozen?.isDescendant(of: screen.view) != true }
-        let computing = FrozenPage(model.page.view)
+        let computing = autoreleasepool { FrozenPage(model.page.view) }
         defer { computing.end() }
+        try await pause()
         let start = ContinuousClock.now
-        lock(.told, model)
-        holdTheQueue { model.page.view === frozen }
-        try await untilNot { frozen != nil && .now - start < .seconds(5) }
+        autoreleasepool { lock(.told, model) }
+        holdTheQueue { frozen != nil }
         #expect(frozen == nil)
         #expect(.now - start < .seconds(5))
         #expect(!watch.stoodStill(besidesThePage: true), "\(watch.verdict)")

@@ -296,9 +296,12 @@ import WebKit
     /// WebKit does not forget a page that went, and a later one can get the same place in memory.
     @Test(.timeLimit(.minutes(1))) func everyNewPageHearsOfLogins() async throws {
         let store = WKWebsiteDataStore.default().httpCookieStore
-        let cookie = try #require(
-            HTTPCookie(properties: [.name: "other", .value: "1", .domain: "localhost", .path: "/"]))
         for turn in 1...6 {
+            // A new value each time: one that is there already may be no change.
+            let cookie = try #require(
+                HTTPCookie(properties: [
+                    .name: "other", .value: UUID().uuidString, .domain: "localhost", .path: "/",
+                ]))
             let data = FakeData([])
             let page = PebblePage(defaults: defaults, data: data)
             page.trust(old)
@@ -311,14 +314,17 @@ import WebKit
             let start = ContinuousClock.now
             await store.setCookie(cookie)
             while changes == 0, .now - start < .seconds(5) { try await pause() }
-            #expect(changes > 0, "page \(turn)")
             if changes == 0 {
                 // It has failed. Late, never, or only our page?
                 while changes == 0, .now - start < .seconds(20) { try await pause() }
-                let isThere = await store.allCookies().contains { $0.name == "other" }
-                note(
-                    "page \(turn) told: \(changes > 0), another listener told: \(other.told), cookie is there: \(isThere), "
-                        + "after \((ContinuousClock.now - start) / .seconds(1)) s")
+                let isThere = await store.allCookies().contains { $0.value == cookie.value }
+                let verdict =
+                    other.told ? "OUR PAGE WAS NOT TOLD IN TIME" : "WEBKIT TOLD NOBODY, no statement about the app"
+                Issue.record(
+                    """
+                    \(verdict). Page \(turn) told: \(changes > 0), another listener told: \(other.told), \
+                    cookie is there: \(isThere), after \((ContinuousClock.now - start) / .seconds(1)) s
+                    """)
                 await store.deleteCookie(cookie)
                 return
             }

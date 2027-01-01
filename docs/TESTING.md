@@ -16,6 +16,9 @@ xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTes
 - When a voice test fails, its log says which kind it is. `STOOD STILL BEFORE THE LOCK`: the
   simulator or WebKit did not answer for 10 s, and the test says nothing about the app.
   `THE APP DID NOT END VOICE`: a fault of the app, also if something stood still.
+- `everyNewPageHearsOfLogins` does the same. `OUR PAGE WAS NOT TOLD IN TIME`: a fault of the app.
+  `WEBKIT TOLD NOBODY`: a second listener heard nothing either. Both are red.
+- `-parallel-testing-enabled NO` also keeps the logic tests one after another, across suites.
 
 ## Where the safety rules are tested
 
