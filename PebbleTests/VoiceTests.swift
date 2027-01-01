@@ -12,6 +12,7 @@ import WebKit
     private let address = try! ServerAddress("http://localhost:59999")
     private var isUnlocked = true
     private var looks = 0
+    private var timesAsked = 0
     private var shown: WKWebView?
 
     isolated deinit {
@@ -98,6 +99,10 @@ import WebKit
             isUnlocked: { [weak self] in
                 self?.looks += 1
                 return self?.isUnlocked ?? true
+            },
+            timeBehind: { [weak self] _ in
+                self?.timesAsked += 1
+                return .invalid
             }, second: { try? await pause() })
         let model = AppModel(settings: settings, phone: phone)
         settings.use(address)
@@ -157,6 +162,8 @@ import WebKit
         try await untilNot { await did(page) != "connected disconnected closed" }
         try await untilNot { view.microphoneCaptureState != .none }
         try await untilNot { await run(page, "sounds.map((s) => s.state).join(' ')") != "closed closed" }
+        // Without this iOS can stop the app before the page is done.
+        #expect(timesAsked == 1)
         // Unlocking starts nothing, and the chat is still the same page.
         isUnlocked = true
         model.phaseChanged(.active)

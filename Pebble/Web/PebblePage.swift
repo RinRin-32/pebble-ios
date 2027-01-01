@@ -44,6 +44,8 @@ final class PebblePage: NSObject {
     @ObservationIgnored var loginChanged: () -> Void = {}
     @ObservationIgnored var openOutside: (URL) -> Void = { UIApplication.shared.open($0) }
     @ObservationIgnored var isLocked: () -> Bool = { false }
+    /// A call ended while the phone is locked.
+    @ObservationIgnored var endedLocked: () -> Void = {}
     @ObservationIgnored private var address: ServerAddress?
     @ObservationIgnored private var rules: [ObjectIdentifier: NavigationRules] = [:]
     @ObservationIgnored private var lastLogin: String?
@@ -309,7 +311,7 @@ final class PebblePage: NSObject {
     @objc nonisolated private func interrupted(_ note: Notification) {
         let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
         guard type == AVAudioSession.InterruptionType.ended.rawValue else { return }
-        Task { @MainActor in if isLocked() { await endVoice() } else { wake() } }
+        Task { @MainActor in if isLocked() { endedLocked() } else { wake() } }
     }
 
     // MARK: Login

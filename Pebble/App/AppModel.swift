@@ -83,6 +83,7 @@ final class AppModel {
             forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.locked() } }
         page.isLocked = { !phone.isUnlocked() }
+        page.endedLocked = { [weak self] in self?.locked() }
         settings.accessReduced = { [weak self] in self?.device.accessReduced() }
         if page.hasToFinishLogout {
             // Logging out needs it, also when this start does not get further.
@@ -186,7 +187,7 @@ final class AppModel {
             UIApplication.shared.endBackgroundTask(time)
             time = .invalid
         }
-        time = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated(end) }
+        time = phone.timeBehind { MainActor.assumeIsolated(end) }
         Task {
             await page.endVoice()
             end()
@@ -319,6 +320,10 @@ struct Allowed: Equatable {
 @MainActor struct Phone {
     var state: @MainActor () -> UIApplication.State = { UIApplication.shared.applicationState }
     var isUnlocked: @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+    /// Asks iOS to let the app finish something after it left the screen. Runs the action if that takes too long.
+    var timeBehind: @MainActor (@escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier = {
+        UIApplication.shared.beginBackgroundTask(expirationHandler: $0)
+    }
     /// How long a notice stays.
     var noticeTime: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
     /// How long to wait before looking again.
