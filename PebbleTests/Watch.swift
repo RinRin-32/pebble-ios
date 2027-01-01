@@ -6,8 +6,9 @@ import os
 /// Tells "this machine stood still" from "our app did not end the voice chat". In CI whole tests
 /// stood still, and not even their time limits came. So this is a plain thread: it needs neither
 /// the main queue nor Swift's tasks, and ends the run if a test goes on after its limit of 60 s.
+/// A `task` waits like an `async` test: is it run again after `resume`?
 final class Watch: Sendable {
-    private enum Clock: String, CaseIterable { case queue = "main queue", loop = "main run loop", sleep, page }
+    private enum Clock: String, CaseIterable { case queue = "main queue", loop = "main run loop", sleep, task, page }
     private struct State {
         let start = ContinuousClock.now
         var locked: ContinuousClock.Instant?
@@ -26,10 +27,11 @@ final class Watch: Sendable {
         }
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
-    private let test = Test.current?.name ?? ""
+    private let test: String
     @MainActor weak var view: WKWebView?
 
-    init() {
+    init(_ test: String) {
+        self.test = test
         let thread = Thread { [self] in
             while !state.withLock({ $0.ended }) {
                 look()
@@ -93,13 +95,13 @@ final class Watch: Sendable {
             }
         let place = "Waited for <\(step)> for \(time.components.seconds) s"
         return "\(what). \(place). Longest without an answer: \(times.joined(separator: ", ")). "
-            + (Sleeps.missing ?? "Every Swift sleep came back")
+            + (Sleeps.missing ?? "Every Swift sleep came back") + ". " + (Waits.stuck ?? "No Swift task stood still")
     }
 
     private func look() {
         let free = state.withLock { state in
             state.measure()
-            let free = [Clock.queue, .loop, .sleep].filter { state.asked[$0] == nil }
+            let free = [Clock.queue, .loop, .sleep, .task].filter { state.asked[$0] == nil }
             for clock in free { state.asked[clock] = .now }
             return free
         }
@@ -119,6 +121,11 @@ final class Watch: Sendable {
                 Task.detached { [self] in
                     try? await Task.sleep(for: .milliseconds(15))
                     answered(.sleep)
+                }
+            case .task:
+                Task { @MainActor [self] in
+                    await Waits.wait("watch") { done in DispatchQueue.main.async(execute: done) }
+                    answered(.task)
                 }
             case .page: break
             }
@@ -171,4 +178,69 @@ enum Sleeps {
         return "SWIFT SLEEP MISSING: \(late.count) of \(begun), the first is number \(first.key) "
             + "from \(first.value.test), for \(time) s"
     }
+}
+
+/// Every wait of an `async` test: asked, resumed by the answer or a timer, run again. A plain thread
+/// says in the log which of them is missing after 10 s. So "no answer" and "the answer came, but
+/// the waiting task did not go on" can be told apart.
+enum Waits {
+    private struct Wait {
+        let what: String
+        let asked = ContinuousClock.now
+        var resumed: ContinuousClock.Instant?
+        var isNoted = false
+
+        var missing: String {
+            if let resumed { return "RESUMED BUT NOT RUN for \(Waits.seconds(since: resumed)) s: <\(what)>" }
+            return "NEITHER ANSWER NOR TIMER for \(Waits.seconds(since: asked)) s: <\(what)>"
+        }
+        var isStuck: Bool { .now - (resumed ?? asked) > .seconds(10) }
+    }
+    private struct State {
+        var begun = 0
+        var open: [Int: Wait] = [:]
+    }
+    private static let state = OSAllocatedUnfairLock(initialState: State())
+    private static let looking: Void = {
+        let thread = Thread {
+            while true {
+                Thread.sleep(forTimeInterval: 1)
+                let stuck = state.withLock { state in
+                    let new = state.open.filter { $0.value.isStuck && !$0.value.isNoted }
+                    for number in new.keys { state.open[number]?.isNoted = true }
+                    return new.values.map(\.missing)
+                }
+                stuck.forEach { note($0) }
+            }
+        }
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }()
+
+    /// `begin` gets what has to be called once, when the wait is over.
+    @MainActor static func wait(_ what: String, _ begin: (@escaping @Sendable () -> Void) -> Void) async {
+        _ = looking
+        let number = state.withLock { state in
+            state.begun += 1
+            state.open[state.begun] = Wait(what: what)
+            return state.begun
+        }
+        await withCheckedContinuation { continuation in
+            begin {
+                state.withLock { $0.open[number]?.resumed = .now }
+                continuation.resume()
+            }
+        }
+        let wait = state.withLock { $0.open.removeValue(forKey: number) }
+        if let wait, wait.isNoted {
+            note("went on after all, \(seconds(since: wait.asked)) s after the question: <\(what)>")
+        }
+    }
+
+    static var stuck: String? {
+        let stuck = state.withLock { $0.open.filter(\.value.isStuck).sorted { $0.key < $1.key }.map(\.value.missing) }
+        return stuck.isEmpty ? nil : stuck.joined(separator: ", ")
+    }
+
+    private static func seconds(since time: ContinuousClock.Instant) -> Int64 { (.now - time).components.seconds }
 }

@@ -1,29 +1,51 @@
 import AVFoundation
 import Foundation
 import SwiftUI
-import Testing
 import UIKit
 import WebKit
+import XCTest
 
 @testable import Pebble
 
 /// Locking the phone, with pebble's real voice mode and a microphone made up by WebKit.
-@MainActor @Suite(.serialized) final class VoiceTests {
-    private let (defaults, name) = testDefaults()
+///
+/// Nothing here is `async`: in CI on iOS 27 such tests stood still although the page had answered,
+/// perhaps because a waiting Swift task was not run again. So these turn the main run loop
+/// themselves, which also empties the main queue, and each wait ends by the clock.
+@MainActor final class VoiceTests: XCTestCase {
     private let address = try! ServerAddress("http://localhost:59999")
+    private var defaults: UserDefaults!
+    private var suite = ""
     private var isUnlocked = true
     private var looks = 0
     private var onLook: () -> Void = {}
     private var timesAsked = 0
     private var shown: WKWebView?
-    /// Of this test alone: another suite must not get its lock.
+    /// Of this test alone: another one must not get its lock.
     private let notices = NotificationCenter()
-    private let watch = Watch()
+    private var watch: Watch!
+    private var limit = ContinuousClock.now
 
-    isolated deinit {
+    // XCTest calls both on the main thread.
+    nonisolated override func setUp() {
+        nonisolated(unsafe) let test = self
+        MainActor.assumeIsolated { test.begin() }
+    }
+    nonisolated override func tearDown() {
+        nonisolated(unsafe) let test = self
+        MainActor.assumeIsolated { test.end() }
+    }
+
+    private func begin() {
+        (defaults, suite) = testDefaults()
+        watch = Watch(name)
+        limit = .now + .seconds(60)
+    }
+    private func end() {
         watch.end()
         shown?.removeFromSuperview()
-        UserDefaults.standard.removePersistentDomain(forName: name)
+        (shown, onLook) = (nil, {})
+        UserDefaults.standard.removePersistentDomain(forName: suite)
     }
 
     private static let voice: String = {
@@ -98,7 +120,7 @@ import WebKit
         </script></body>
         """
 
-    private func model(_ html: String) async throws -> AppModel {
+    private func model(_ html: String) throws -> AppModel {
         let settings = Settings(defaults: defaults)
         settings.shortcuts = true
         let phone = Phone(
@@ -117,38 +139,47 @@ import WebKit
         model.page.view.configuration.preferences.setValue(true, forKey: "mockCaptureDevicesEnabled")
         // WebKit gives a microphone only to a page in a window.
         let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
-        try #require(windows.first).addSubview(model.page.view)
+        try XCTUnwrap(windows.first).addSubview(model.page.view)
         shown = model.page.view
         watch.view = model.page.view
         model.page.view.loadHTMLString(html, baseURL: address.url)
         return model
     }
 
-    private func talk(_ html: String = talking) async throws -> AppModel {
-        let model = try await model(html)
-        try await untilNot("voice connected") { await did(model.page) != "connected" }
-        try await untilNot("microphone on") { model.page.view.microphoneCaptureState != .active }
+    private func talk(_ html: String = talking) throws -> AppModel {
+        let model = try model(html)
+        try untilNot("voice connected") { did(model.page) != "connected" }
+        try untilNot("microphone on") { model.page.view.microphoneCaptureState != .active }
         return model
     }
 
     private struct TooSlow: Error { let verdict: String }
-    private func untilNot(_ step: String, _ waits: () async -> Bool) async throws {
+    private func untilNot(_ step: String, _ waits: () -> Bool) throws {
         watch.step(step)
-        let end = ContinuousClock.now + .seconds(25)
-        while await waits() {
-            // Without a pause when the test's own time is up.
+        let end = min(.now + .seconds(25), limit)
+        while autoreleasepool(invoking: waits) {
             guard .now < end else { throw TooSlow(verdict: watch.verdict) }
-            watch.pausing(true)
-            guard (try? await pause()) != nil else { throw TooSlow(verdict: watch.verdict) }
-            watch.pausing(false)
+            turn()
         }
     }
 
-    private func did(_ page: PebblePage, line: Int = #line) async -> String? {
-        await run(page, "did.join(' ')", line: line)
+    private func did(_ page: PebblePage, line: Int = #line) -> String? { run(page, "did.join(' ')", line: line) }
+    private func run(_ page: PebblePage, _ script: String, line: Int = #line) -> String? {
+        run(page.view, script, line: line)
     }
-    private func run(_ page: PebblePage, _ script: String, line: Int = #line) async -> String? {
-        try? await page.view.ask(script, line: line) as? String
+    /// Nil also without an answer, which counts as "not yet".
+    private func run(_ view: WKWebView, _ script: String, line: Int = #line) -> String? {
+        var answer: String?
+        _ = answered(script, line: line) { done in
+            view.evaluateJavaScript(script) { result, _ in
+                answer = result as? String
+                done()
+            }
+        }
+        return answer
+    }
+    private func endVoice(_ page: PebblePage, line: Int = #line) {
+        XCTAssert(answered("endVoice", line: line) { page.endVoice($0) })
     }
 
     private func lock(_ sign: Sign, _ model: AppModel) {
@@ -165,80 +196,98 @@ import WebKit
         }
     }
 
-    /// Holds the main queue, as seen in CI: the run loop goes on, but no task and nothing sent to the queue.
-    private func holdTheQueue(while waits: () -> Bool) {
-        let end = ContinuousClock.now + .seconds(8)
-        // What the test itself touches is let go each time, or it would keep a page alive.
-        while autoreleasepool(invoking: waits), .now < end {
-            autoreleasepool { _ = RunLoop.main.run(mode: .default, before: .now + 0.05) }
+    /// Holds the main queue, as seen in CI: the run loop goes on, but no task and nothing sent to the
+    /// queue. This is so while something sent to the queue turns the run loop.
+    private func holdingTheQueue(_ act: @escaping @MainActor () -> Void, while waits: @escaping @MainActor () -> Bool) {
+        var (isOver, queueRan) = (false, false)
+        DispatchQueue.main.async { [self] in
+            DispatchQueue.main.async { queueRan = true }
+            autoreleasepool(invoking: act)
+            let end = ContinuousClock.now + .seconds(8)
+            while autoreleasepool(invoking: waits), .now < end { turn(for: 0.05) }
+            XCTAssertFalse(queueRan, "the queue was not held")
+            isOver = true
         }
+        while !isOver, .now < limit { turn() }
+        XCTAssert(isOver, "the queue did not get to it")
     }
 
-    enum Sign: CaseIterable { case told, seen, afterACall }
+    private enum Sign { case told, seen, afterACall }
 
-    @Test(.timeLimit(.minutes(1)), arguments: Sign.allCases) func lockingEndsVoiceMode(_ sign: Sign) async throws {
-        let model = try await talk()
+    func testLockingEndsVoiceModeTold() throws { try lockingEndsVoiceMode(.told) }
+    func testLockingEndsVoiceModeSeen() throws { try lockingEndsVoiceMode(.seen) }
+    func testLockingEndsVoiceModeAfterACall() throws { try lockingEndsVoiceMode(.afterACall) }
+    private func lockingEndsVoiceMode(_ sign: Sign) throws {
+        let model = try talk()
         let (page, view) = (model.page, model.page.view)
         let start = ContinuousClock.now
         lock(sign, model)
-        try await untilNot("microphone off") { view.microphoneCaptureState != .none }
+        try untilNot("microphone off") { view.microphoneCaptureState != .none }
         // WebKit itself tells of it after 3 s.
-        #expect(.now - start < .seconds(5))
-        try await untilNot("voice closed") { await did(page) != "connected disconnected closed" }
-        try await untilNot("sounds closed") {
-            await run(page, "sounds.map((s) => s.state).join(' ')") != "closed closed"
+        XCTAssert(.now - start < .seconds(5))
+        try untilNot("voice closed") { did(page) != "connected disconnected closed" }
+        try untilNot("sounds closed") {
+            run(page, "sounds.map((s) => s.state).join(' ')") != "closed closed"
         }
         // Without this iOS can stop the app before the page is done.
-        #expect(timesAsked == 1)
+        XCTAssert(timesAsked == 1)
         // Unlocking starts nothing, and the chat is still the same page.
         isUnlocked = true
         model.phaseChanged(.active)
-        #expect(await did(page) == "connected disconnected closed")
-        #expect(await run(page, "document.body.innerText.trim()") == "The chat")
-        #expect(view.microphoneCaptureState == .none && page.view === view)
-        #expect(!watch.stoodStill(), "\(watch.verdict)")
+        XCTAssert(did(page) == "connected disconnected closed")
+        XCTAssert(run(page, "document.body.innerText.trim()") == "The chat")
+        XCTAssert(view.microphoneCaptureState == .none && page.view === view)
+        XCTAssertFalse(watch.stoodStill(), watch.verdict)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: Sign.allCases)
-    func theMicrophoneGoesOffWhileTheMainQueueStands(_ sign: Sign) async throws {
-        let model = try await talk()
+    func testTheMicrophoneGoesOffWhileTheMainQueueStandsTold() throws {
+        try theMicrophoneGoesOffWhileTheMainQueueStands(.told)
+    }
+    func testTheMicrophoneGoesOffWhileTheMainQueueStandsSeen() throws {
+        try theMicrophoneGoesOffWhileTheMainQueueStands(.seen)
+    }
+    func testTheMicrophoneGoesOffWhileTheMainQueueStandsAfterACall() throws {
+        try theMicrophoneGoesOffWhileTheMainQueueStands(.afterACall)
+    }
+    private func theMicrophoneGoesOffWhileTheMainQueueStands(_ sign: Sign) throws {
+        let model = try talk()
         let view = model.page.view
-        lock(sign, model)
         watch.step("microphone off, queue held")
-        holdTheQueue { view.microphoneCaptureState != .none }
-        #expect(view.microphoneCaptureState == .none)
+        holdingTheQueue({ self.lock(sign, model) }, while: { view.microphoneCaptureState != .none })
+        XCTAssert(view.microphoneCaptureState == .none)
         // It was voice mode that ended, not the page.
-        try await untilNot("voice closed") { await did(model.page) != "connected disconnected closed" }
-        #expect(model.page.view === view)
+        try untilNot("voice closed") { did(model.page) != "connected disconnected closed" }
+        XCTAssert(model.page.view === view)
     }
 
     /// Nothing looks for the lock any more when nothing is recorded, spoken or asked.
-    @Test(.timeLimit(.minutes(1))) func withoutVoiceTheAppStopsLooking() async throws {
-        let model = try await model("<p>The chat</p>")
-        try await stopsLooking(model)
-        #expect(looks > 0)
+    func testWithoutVoiceTheAppStopsLooking() throws {
+        let model = try model("<p>The chat</p>")
+        try stopsLooking(model)
+        XCTAssert(looks > 0)
     }
 
     /// Behind, with nothing going on, until the app has stopped looking.
-    private func stopsLooking(_ model: AppModel) async throws {
+    private func stopsLooking(_ model: AppModel) throws {
         model.phaseChanged(.background)
-        try await untilNot("no more looks") {
+        try untilNot("no more looks") {
             let before = looks
-            for _ in 0..<20 { try? await pause() }
+            turn(for: 0.3)
             return looks != before
         }
     }
 
     /// No sign of the lock comes any more.
-    @Test(.timeLimit(.minutes(1)), arguments: ["audio", "video"])
-    func whatStartsBehindTheLockGoesOff(_ kind: String) async throws {
-        let model = try await model("<p>The chat</p>")
+    func testWhatStartsBehindTheLockGoesOffAudio() throws { try whatStartsBehindTheLockGoesOff("audio") }
+    func testWhatStartsBehindTheLockGoesOffVideo() throws { try whatStartsBehindTheLockGoesOff("video") }
+    private func whatStartsBehindTheLockGoesOff(_ kind: String) throws {
+        let model = try model("<p>The chat</p>")
         let view = model.page.view
-        try await untilNot("page ready") { view.isLoading }
-        try await stopsLooking(model)
+        try untilNot("page ready") { view.isLoading }
+        try stopsLooking(model)
         watch.lock()
         isUnlocked = false
-        _ = await run(
+        _ = run(
             model.page,
             """
             window.did = [];
@@ -247,39 +296,39 @@ import WebKit
               did.push("started");
             }); ''
             """)
-        try await untilNot("late start") { await did(model.page) != "started" }
-        try await untilNot("late start off") { model.page.isRecording }
-        #expect(await run(model.page, "String(track.muted || track.readyState == 'ended')") == "true")
-        #expect(model.page.view === view)
-        #expect(!watch.stoodStill(), "\(watch.verdict)")
+        try untilNot("late start") { did(model.page) != "started" }
+        try untilNot("late start off") { model.page.isRecording }
+        XCTAssert(run(model.page, "String(track.muted || track.readyState == 'ended')") == "true")
+        XCTAssert(model.page.view === view)
+        XCTAssertFalse(watch.stoodStill(), watch.verdict)
     }
 
-    private func isSeenAtTheLock(_ page: PebblePage) async throws {
-        try await untilNot("100 looks") { looks < 100 }
-        #expect(await run(page, "String(other.paused)") == "false")
+    private func isSeenAtTheLock(_ page: PebblePage) throws {
+        try untilNot("100 looks") { looks < 100 }
+        XCTAssert(run(page, "String(other.paused)") == "false")
         watch.lock()
         isUnlocked = false
-        try await untilNot("sound off") { await run(page, "String(other.paused)") != "true" }
-        #expect(!watch.stoodStill(), "\(watch.verdict)")
+        try untilNot("sound off") { run(page, "String(other.paused)") != "true" }
+        XCTAssertFalse(watch.stoodStill(), watch.verdict)
     }
 
     /// WebKit calls them all paused.
-    @Test(.timeLimit(.minutes(1))) func soundBesideAPausedOneIsSeen() async throws {
-        let model = try await model(Self.reading)
-        try await untilNot("page ready") { await did(model.page) != "" }
-        _ = await run(model.page, "reading.play(); reading.pause(); other.play(); ''")
+    func testSoundBesideAPausedOneIsSeen() throws {
+        let model = try model(Self.reading)
+        try untilNot("page ready") { did(model.page) != "" }
+        _ = run(model.page, "reading.play(); reading.pause(); other.play(); ''")
         looks = 0
         model.phaseChanged(.background)
-        try await isSeenAtTheLock(model.page)
+        try isSeenAtTheLock(model.page)
     }
 
     /// The page had no sound at any look, and plays one when the app asks for the last time.
-    @Test(.timeLimit(.minutes(1))) func soundAtTheLastLookIsSeen() async throws {
+    func testSoundAtTheLastLookIsSeen() throws {
         let silent = Self.reading.replacing("window.reading = sound();", with: "")
             .replacing("window.other = sound();", with: "")
-        let model = try await model(silent)
+        let model = try model(silent)
         let page = model.page
-        try await untilNot("page ready") { await did(page) != "" }
+        try untilNot("page ready") { did(page) != "" }
         looks = 0
         onLook = { [unowned self] in
             guard looks == 31 else { return }
@@ -288,90 +337,101 @@ import WebKit
             while .now < soon { RunLoop.main.run(mode: .default, before: soon) }
         }
         model.phaseChanged(.background)
-        try await isSeenAtTheLock(page)
+        try isSeenAtTheLock(page)
     }
 
-    @Test(.timeLimit(.minutes(1))) func anotherAppDoesNotEndVoiceMode() async throws {
-        let model = try await talk()
+    func testAnotherAppDoesNotEndVoiceMode() throws {
+        let model = try talk()
         watch.lock()
         model.phaseChanged(.background)
         looks = 0
-        try await untilNot("100 looks") { looks < 100 }
-        #expect(await did(model.page) == "connected")
+        try untilNot("100 looks") { looks < 100 }
+        XCTAssert(did(model.page) == "connected")
         model.phaseChanged(.active)
-        #expect(await did(model.page) == "connected")
-        #expect(model.page.view.microphoneCaptureState == .active)
-        #expect(!watch.stoodStill(), "\(watch.verdict)")
+        XCTAssert(did(model.page) == "connected")
+        XCTAssert(model.page.view.microphoneCaptureState == .active)
+        XCTAssertFalse(watch.stoodStill(), watch.verdict)
     }
 
-    @Test(.timeLimit(.minutes(1))) func lockingEndsTheMicrophoneWithoutVoiceMode() async throws {
-        let model = try await talk(Self.dictating)
+    func testLockingEndsTheMicrophoneWithoutVoiceMode() throws {
+        let model = try talk(Self.dictating)
         let view = model.page.view
         watch.lock()
-        await model.page.endedVoice()
+        endVoice(model.page)
         // WebKit tells of it a moment later.
-        try await untilNot("microphone off") { view.microphoneCaptureState != .none }
-        #expect(model.page.view === view)
-        #expect(!watch.stoodStill(), "\(watch.verdict)")
+        try untilNot("microphone off") { view.microphoneCaptureState != .none }
+        XCTAssert(model.page.view === view)
+        XCTAssertFalse(watch.stoodStill(), watch.verdict)
     }
 
-    @Test(.timeLimit(.minutes(1))) func voiceModeThatStaysGoesWithItsPage() async throws {
-        let model = try await talk(Self.stuck)
+    func testVoiceModeThatStaysGoesWithItsPage() throws {
+        let model = try talk(Self.stuck)
         let view = model.page.view
         watch.lock()
-        await model.page.endedVoice()
-        #expect(model.page.view !== view)
+        endVoice(model.page)
+        XCTAssert(model.page.view !== view)
         // Without its document the old page has no sound and sends nothing.
-        try await untilNot("old page empty") { (try? await view.ask("typeof did")) as? String != "undefined" }
-        #expect(!watch.stoodStill(), "\(watch.verdict)")
+        try untilNot("old page empty") { run(view, "typeof did") != "undefined" }
+        XCTAssertFalse(watch.stoodStill(), watch.verdict)
     }
 
     /// A page whose script never ends answers nothing, also not that its microphone is off. On
     /// the screen as in the app, which does not change behind the lock.
-    @Test(.timeLimit(.minutes(1))) func aFrozenPageGoesWithItsMicrophone() async throws {
-        let model = try await talk(Self.dictating)
-        weak let frozen = model.page.view
-        let window = try #require(model.page.view.window)
-        shown = nil
-        let screen = UIHostingController(rootView: WebView(view: model.page.view))
-        window.addSubview(screen.view)
-        defer { screen.view.removeFromSuperview() }
-        screen.view.frame = window.bounds
-        screen.view.layoutIfNeeded()
-        try await untilNot("page on the screen") { frozen?.isDescendant(of: screen.view) != true }
-        let computing = autoreleasepool { FrozenPage(model.page.view) }
-        defer { computing.end() }
-        try await pause()
+    func testAFrozenPageGoesWithItsMicrophone() throws {
+        // What is touched in here is let go at its end, or the test would keep the page.
+        let (model, screen, computing) = try autoreleasepool {
+            let model = try talk(Self.dictating)
+            let view = model.page.view
+            let window = try XCTUnwrap(view.window)
+            shown = nil
+            let screen = UIHostingController(rootView: WebView(view: view))
+            window.addSubview(screen.view)
+            screen.view.frame = window.bounds
+            screen.view.layoutIfNeeded()
+            try untilNot("page on the screen") { !view.isDescendant(of: screen.view) }
+            return (model, screen, FrozenPage(view))
+        }
+        defer {
+            computing.end()
+            screen.view.removeFromSuperview()
+        }
+        weak let frozen = autoreleasepool { model.page.view }
+        turn()
         let start = ContinuousClock.now
-        autoreleasepool { lock(.told, model) }
         watch.step("frozen page gone, queue held")
-        holdTheQueue { frozen != nil }
-        #expect(frozen == nil)
-        #expect(.now - start < .seconds(5))
-        #expect(!watch.stoodStill(besidesThePage: true), "\(watch.verdict)")
+        holdingTheQueue({ self.lock(.told, model) }, while: { frozen != nil })
+        XCTAssert(frozen == nil)
+        XCTAssert(.now - start < .seconds(5))
+        XCTAssertFalse(watch.stoodStill(besidesThePage: true), watch.verdict)
     }
 
     /// Also if its sound comes only after the lock.
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-    func lockingStopsReadingAloud(comesLater: Bool) async throws {
-        let model = try await model(Self.reading)
+    func testLockingStopsReadingAloud() throws { try lockingStopsReadingAloud(comesLater: false) }
+    func testLockingStopsReadingAloudThatComesLater() throws { try lockingStopsReadingAloud(comesLater: true) }
+    private func lockingStopsReadingAloud(comesLater: Bool) throws {
+        let model = try model(Self.reading)
         let page = model.page
-        try await untilNot("page ready") { await did(page) != "" }
+        try untilNot("page ready") { did(page) != "" }
         let paused = "[reading, other].map((s) => s.paused).join(' ')"
-        _ = await run(page, "load(); other.play(); \(comesLater ? "" : "speak();") ''")
-        try await untilNot("sound on") { await run(page, paused) != "\(comesLater) false" }
+        _ = run(page, "load(); other.play(); \(comesLater ? "" : "speak();") ''")
+        try untilNot("sound on") { run(page, paused) != "\(comesLater) false" }
         watch.lock()
-        await page.endedVoice()
-        if comesLater { _ = await run(page, "speak(); ''") }
-        try await untilNot("reading stopped") { await did(page) != "stopped" }
-        #expect(await run(page, paused) == "true true")
-        #expect(!watch.stoodStill(), "\(watch.verdict)")
+        endVoice(page)
+        if comesLater { _ = run(page, "speak(); ''") }
+        try untilNot("reading stopped") { did(page) != "stopped" }
+        XCTAssert(run(page, paused) == "true true")
+        XCTAssertFalse(watch.stoodStill(), watch.verdict)
     }
 
     /// Asked for by a shortcut, and the phone is locked before pebble is ready.
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-    func lockingForgetsVoiceModeThatWaits(inThePage: Bool) async throws {
-        let model = try await model(
+    func testLockingForgetsVoiceModeThatWaitsInTheApp() throws {
+        try lockingForgetsVoiceModeThatWaits(inThePage: false)
+    }
+    func testLockingForgetsVoiceModeThatWaitsInThePage() throws {
+        try lockingForgetsVoiceModeThatWaits(inThePage: true)
+    }
+    private func lockingForgetsVoiceModeThatWaits(inThePage: Bool) throws {
+        let model = try model(
             """
             <body><div id="home-coord-composer-mount"><button class="composer-voice-btn"></button></div><script>
             window.did = [];
@@ -380,26 +440,20 @@ import WebKit
             </script></body>
             """)
         let page = model.page
-        try await untilNot("page ready") { await did(page) != "" || page.view.isLoading }
+        try untilNot("page ready") { did(page) != "" || page.view.isLoading }
         try model.openFromShortcut(.voice)
-        try await untilNot("action in the page") {
-            guard inThePage else { return false }; return await run(page, "String(window.pebbleAppAction)") != "1"
+        try untilNot("action in the page") {
+            guard inThePage else { return false }; return run(page, "String(window.pebbleAppAction)") != "1"
         }
         watch.lock()
-        await page.endedVoice()
-        #expect(page.waiting == nil)
+        endVoice(page)
+        XCTAssert(page.waiting == nil)
         // Ready now. What waited looks every 200 ms, so a newer action goes through after it.
-        _ = await run(page, "window.TS_SHELL = {}; ''")
+        _ = run(page, "window.TS_SHELL = {}; ''")
         page.perform(.newChat)
-        try await untilNot("newer action done") { await did(page) == "" }
-        try await untilNot("nothing waits") { page.waiting != nil }
-        #expect(await did(page) == "new")
-        #expect(!watch.stoodStill(), "\(watch.verdict)")
-    }
-}
-
-extension PebblePage {
-    fileprivate func endedVoice() async {
-        #expect(await answered("endVoice") { endVoice($0) })
+        try untilNot("newer action done") { did(page) == "" }
+        try untilNot("nothing waits") { page.waiting != nil }
+        XCTAssert(did(page) == "new")
+        XCTAssertFalse(watch.stoodStill(), watch.verdict)
     }
 }

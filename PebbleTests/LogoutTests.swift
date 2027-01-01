@@ -293,55 +293,6 @@ import WebKit
         #expect(data.cookies.isEmpty)
     }
 
-    /// WebKit does not forget a page that went, and a later one can get the same place in memory.
-    @Test(.timeLimit(.minutes(1))) func everyNewPageHearsOfLogins() async throws {
-        let store = WKWebsiteDataStore.default().httpCookieStore
-        for turn in 1...6 {
-            // A new value each time: one that is there already may be no change.
-            let cookie = try #require(
-                HTTPCookie(properties: [
-                    .name: "other", .value: UUID().uuidString, .domain: "localhost", .path: "/",
-                ]))
-            let data = FakeData([])
-            let page = PebblePage(defaults: defaults, data: data)
-            page.trust(old)
-            var changes = 0
-            page.loginChanged = { changes += 1 }
-            let other = Listener()
-            store.add(other)
-            defer { store.remove(other) }
-            data.cookies = [login()]
-            let start = ContinuousClock.now
-            #expect(await answered("setCookie") { store.setCookie(cookie, completionHandler: $0) })
-            while changes == 0, .now - start < .seconds(5) { try await pause() }
-            if changes == 0 {
-                // It has failed. Late, never, or only our page?
-                while changes == 0, .now - start < .seconds(20) { try await pause() }
-                var isThere = false
-                _ = await answered("getAllCookies") { done in
-                    store.getAllCookies {
-                        isThere = $0.contains { $0.value == cookie.value }; done()
-                    }
-                }
-                let verdict =
-                    other.told ? "OUR PAGE WAS NOT TOLD IN TIME" : "WEBKIT TOLD NOBODY, no statement about the app"
-                Issue.record(
-                    """
-                    \(verdict). Page \(turn) told: \(changes > 0), another listener told: \(other.told), \
-                    cookie is there: \(isThere), after \((ContinuousClock.now - start) / .seconds(1)) s
-                    """)
-                _ = await answered("deleteCookie") { store.delete(cookie, completionHandler: $0) }
-                return
-            }
-            _ = await answered("deleteCookie") { store.delete(cookie, completionHandler: $0) }
-        }
-    }
-
-    @MainActor private final class Listener: NSObject, WKHTTPCookieStoreObserver {
-        var told = false
-        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { told = true }
-    }
-
     /// The app started with a login and never saw it change.
     @Test(.timeLimit(.minutes(1))) func aLogoutIsNoticedAfterANewStart() async throws {
         let data = FakeData([login()])

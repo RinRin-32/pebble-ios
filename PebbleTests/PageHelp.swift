@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import WebKit
+import XCTest
 
 /// Into the log of the test run.
 func note(_ text: String) { FileHandle.standardError.write(Data("\nNOTE \(text)\n".utf8)) }
@@ -8,11 +9,11 @@ func note(_ text: String) { FileHandle.standardError.write(Data("\nNOTE \(text)\
 /// Between two looks at something a test waits for. `Task.yield()` would keep the main thread busy,
 /// which WebKit needs for its answers. Not `Task.sleep`: in CI on iOS 27 it perhaps never came back.
 /// Throws when the test's time is up.
-func pause() async throws {
+@MainActor func pause() async throws {
     try Task.checkCancellation()
     Sleeps.begin()
-    await withCheckedContinuation { continuation in
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(15)) { continuation.resume() }
+    await Waits.wait("pause, \(Test.current?.name ?? "")") { done in
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(15), execute: done)
     }
     try Task.checkCancellation()
 }
@@ -24,13 +25,16 @@ func pause() async throws {
     _ question: String, line: Int = #line, _ ask: (@escaping @MainActor @Sendable () -> Void) -> Void
 ) async -> Bool {
     let test = Test.current?.name ?? ""
-    return await withCheckedContinuation { continuation in
+    var isInTime = false
+    await Waits.wait("\(question), \(test) line \(line)") { done in
         let wait = Wait {
             if !$0 { note("NO ANSWER to <\(question)>, \(test) line \(line)") }
-            continuation.resume(returning: $0)
+            isInTime = $0
+            done()
         }
         ask { wait.end(true) }
     }
+    return isInTime
 }
 
 /// Ends once: with the answer, or after 5 s.
@@ -64,6 +68,26 @@ extension WKWebView {
         }
         if let problem { throw problem }
         return answer
+    }
+}
+
+/// For tests that are not `async`.
+@MainActor extension XCTestCase {
+    /// Lets the main thread work for a moment. What the test touches is let go each time, or it
+    /// would keep a page alive.
+    func turn(for time: TimeInterval = 0.015) {
+        let end = Date.now + time
+        repeat { autoreleasepool { _ = RunLoop.main.run(mode: .default, before: end) } } while .now < end
+    }
+
+    /// Waits for an answer, at most 5 s. False, and a note, without one.
+    func answered(_ question: String, line: Int = #line, _ ask: (@escaping () -> Void) -> Void) -> Bool {
+        var isDone = false
+        autoreleasepool { ask { isDone = true } }
+        let end = ContinuousClock.now + .seconds(5)
+        while !isDone, .now < end { turn(for: 0.002) }
+        if !isDone { note("NO ANSWER to <\(question)>, \(name) line \(line)") }
+        return isDone
     }
 }
 
