@@ -220,6 +220,24 @@ extension LogoutTests {
         #expect(SharedLogin.read() == nil)
     }
 
+    /// Logged out elsewhere, then a new start: nothing is known yet, and the answer comes late.
+    @Test(.timeLimit(.minutes(1))) func aLateNoLoginClearsTheShareSheet() async throws {
+        let settings = Settings(defaults: defaults)
+        settings.use(old)
+        settings.sharing = true
+        let data = FakeData([])
+        let model = AppModel(settings: settings, data: data, limit: Limit { _, action in Task { action() } })
+        model.page.trust(old)
+        let shared = SharedLogin(address: "http://localhost:1/", cookie: "old")
+        shared.save()
+        data.answers = 0
+        await model.updateSharedLogin()
+        #expect(SharedLogin.read() == shared)
+        data.answerAll()
+        for _ in 0..<20 where SharedLogin.read() != nil { try await pause() }
+        #expect(SharedLogin.read() == nil)
+    }
+
     @Test(.timeLimit(.minutes(1))) func aStartAfterALogoutClearsTheShareSheet() async {
         let settings = Settings(defaults: defaults)
         settings.use(old)
