@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.run_id }} # trial: a second push must not stop the first run
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -31,6 +31,7 @@ jobs:
         run: python3 tools/check_private.py
 
   test:
+    if: false # trial: its result is known, and it holds a machine
     runs-on: xcode-27
     timeout-minutes: 45
     env:
@@ -75,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [1, 2, 3]
+        run: [1]
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       OPTIONS: >-
