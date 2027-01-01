@@ -57,7 +57,7 @@ final class PebblePage: NSObject {
     @ObservationIgnored private var waitingSince = ContinuousClock.now
     /// Tells a script in the page that a newer action has come.
     @ObservationIgnored private var actionNumber = 0
-    @ObservationIgnored private var microphone: NSKeyValueObservation?
+    @ObservationIgnored private var capture: [NSKeyValueObservation] = []
     @ObservationIgnored private var downloads: [ObjectIdentifier: URL] = [:]
     private static let downloadFolder = FileManager.default.temporaryDirectory.appending(path: "Downloads")
     private static let log = Logger(subsystem: "io.github.rinrin32.pebble.ios", category: "page")
@@ -106,11 +106,21 @@ final class PebblePage: NSObject {
         view.isOpaque = false
         view.backgroundColor = UIColor(named: "Background")
         // The page asks for this itself, but only newer iOS versions allow it in apps.
-        microphone = view.observe(\.microphoneCaptureState) { view, _ in
+        let microphone = view.observe(\.microphoneCaptureState) { [weak self] view, _ in
             MainActor.assumeIsolated {
                 UIApplication.shared.isIdleTimerDisabled = view.microphoneCaptureState == .active
+                self?.captureChanged(view.microphoneCaptureState)
             }
         }
+        let camera = view.observe(\.cameraCaptureState) { [weak self] view, _ in
+            MainActor.assumeIsolated { self?.captureChanged(view.cameraCaptureState) }
+        }
+        capture = [microphone, camera]
+    }
+
+    /// Also what starts only after the lock goes off again.
+    private func captureChanged(_ state: WKMediaCaptureState) {
+        if state == .active, isLocked() { endedLocked() }
     }
 
     /// A page that hangs would stay on the screen, so it goes together with its view.
@@ -268,10 +278,11 @@ final class PebblePage: NSObject {
 
     var isRecording: Bool { view.microphoneCaptureState != .none || view.cameraCaptureState != .none }
 
-    /// Tells it if the page or its window plays something.
-    func ifPlaying(_ tell: @escaping () -> Void) {
+    /// Tells it if the page or its window has any sound, also a paused one: WebKit says "paused"
+    /// for all of them if one is, also while another one plays.
+    func ifSound(_ tell: @escaping () -> Void) {
         for view in [view, popup?.view].compactMap(\.self) {
-            view.requestMediaPlaybackState { if $0 == .playing { tell() } }
+            view.requestMediaPlaybackState { if $0 != .none { tell() } }
         }
     }
 

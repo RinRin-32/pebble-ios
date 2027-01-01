@@ -192,7 +192,7 @@ final class AppModel {
             time = .invalid
         }
         page.endVoice(end)
-        lockWatch?.invalidate()
+        stopLooking()
         stopQuestions(.locked)
         // Without the microphone iOS would stop the app before the page is done.
         time = phone.timeBehind { MainActor.assumeIsolated(end) }
@@ -201,7 +201,7 @@ final class AppModel {
 
     /// iOS does not always tell of the lock, so the app also looks while it is behind.
     private func watchLock() {
-        lockWatch?.invalidate()
+        stopLooking()
         quietLooks = 0
         let timer = Timer(timeInterval: phone.lookAgain, repeats: true) { [weak self] timer in
             guard let self else { return timer.invalidate() }
@@ -212,12 +212,22 @@ final class AppModel {
         lookForLock()
     }
 
-    /// Until the lock, or until nothing was recorded, spoken or asked for a while.
+    private func stopLooking() {
+        lockWatch?.invalidate()
+        lockWatch = nil
+    }
+
+    /// Until the lock, or until the page had no sound and nothing was recorded or asked for a while.
     private func lookForLock() {
         guard phone.isUnlocked() else { return locked() }
         quietLooks = questions.isEmpty && !page.isRecording ? quietLooks + 1 : 0
         if quietLooks > 30 { lockWatch?.invalidate() }
-        page.ifPlaying { [weak self] in self?.quietLooks = 0 }
+        page.ifSound { [weak self] in
+            guard let self, let lockWatch else { return }
+            quietLooks = 0
+            // It came just as the app stopped looking.
+            if !lockWatch.isValid { watchLock() }
+        }
     }
 
     private var isOpen: Bool { phone.state() != .background }
@@ -272,7 +282,7 @@ final class AppModel {
             }
         case .active:
             endBackground()
-            lockWatch?.invalidate()
+            stopLooking()
             allowed = look()
             device.resume()
             page.wake()

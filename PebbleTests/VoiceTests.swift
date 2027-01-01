@@ -13,6 +13,7 @@ import WebKit
     private let address = try! ServerAddress("http://localhost:59999")
     private var isUnlocked = true
     private var looks = 0
+    private var onLook: () -> Void = {}
     private var timesAsked = 0
     private var shown: WKWebView?
     /// Of this test alone: another suite must not get its lock.
@@ -103,6 +104,7 @@ import WebKit
         let phone = Phone(
             isUnlocked: { [weak self] in
                 self?.looks += 1
+                self?.onLook()
                 return self?.isUnlocked ?? true
             },
             timeBehind: { [weak self] _ in
@@ -204,13 +206,80 @@ import WebKit
     /// Nothing looks for the lock any more when nothing is recorded, spoken or asked.
     @Test(.timeLimit(.minutes(1))) func withoutVoiceTheAppStopsLooking() async throws {
         let model = try await model("<p>The chat</p>")
+        try await stopsLooking(model)
+        #expect(looks > 0)
+    }
+
+    /// Behind, with nothing going on, until the app has stopped looking.
+    private func stopsLooking(_ model: AppModel) async throws {
         model.phaseChanged(.background)
-        try await untilNot { looks == 0 }
         try await untilNot {
             let before = looks
             for _ in 0..<20 { try? await pause() }
             return looks != before
         }
+    }
+
+    /// No sign of the lock comes any more.
+    @Test(.timeLimit(.minutes(1)), arguments: ["audio", "video"])
+    func whatStartsBehindTheLockGoesOff(_ kind: String) async throws {
+        let model = try await model("<p>The chat</p>")
+        let view = model.page.view
+        try await untilNot { view.isLoading }
+        try await stopsLooking(model)
+        watch.lock()
+        isUnlocked = false
+        _ = await run(
+            model.page,
+            """
+            window.did = [];
+            navigator.mediaDevices.getUserMedia({ \(kind): true }).then((got) => {
+              window.track = got.getTracks()[0];
+              did.push("started");
+            }); ''
+            """)
+        try await untilNot { await did(model.page) != "started" }
+        try await untilNot { model.page.isRecording }
+        #expect(await run(model.page, "String(track.muted || track.readyState == 'ended')") == "true")
+        #expect(model.page.view === view)
+        #expect(!watch.stoodStill(), "\(watch.verdict)")
+    }
+
+    private func isSeenAtTheLock(_ page: PebblePage) async throws {
+        try await untilNot { looks < 100 }
+        #expect(await run(page, "String(other.paused)") == "false")
+        watch.lock()
+        isUnlocked = false
+        try await untilNot { await run(page, "String(other.paused)") != "true" }
+        #expect(!watch.stoodStill(), "\(watch.verdict)")
+    }
+
+    /// WebKit calls them all paused.
+    @Test(.timeLimit(.minutes(1))) func soundBesideAPausedOneIsSeen() async throws {
+        let model = try await model(Self.reading)
+        try await untilNot { await did(model.page) != "" }
+        _ = await run(model.page, "reading.play(); reading.pause(); other.play(); ''")
+        looks = 0
+        model.phaseChanged(.background)
+        try await isSeenAtTheLock(model.page)
+    }
+
+    /// The page had no sound at any look, and plays one when the app asks for the last time.
+    @Test(.timeLimit(.minutes(1))) func soundAtTheLastLookIsSeen() async throws {
+        let silent = Self.reading.replacing("window.reading = sound();", with: "")
+            .replacing("window.other = sound();", with: "")
+        let model = try await model(silent)
+        let page = model.page
+        try await untilNot { await did(page) != "" }
+        looks = 0
+        onLook = { [unowned self] in
+            guard looks == 31 else { return }
+            page.view.evaluateJavaScript("window.other = sound(); other.play(); 1", completionHandler: nil)
+            let soon = Date.now + 0.5
+            while .now < soon { RunLoop.main.run(mode: .default, before: soon) }
+        }
+        model.phaseChanged(.background)
+        try await isSeenAtTheLock(page)
     }
 
     @Test(.timeLimit(.minutes(1))) func anotherAppDoesNotEndVoiceMode() async throws {
