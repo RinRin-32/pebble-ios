@@ -23,9 +23,9 @@ import XCTest
         guard !isAwaited else { return }
         isAwaited = true
         let start = ContinuousClock.now
-        let isUp = autoreleasepool { isUp(until: start + limit) }
+        let hasStarted: Bool = autoreleasepool { Self.isUp(until: start + limit) }
         let time = (ContinuousClock.now - start) / .seconds(1)
-        note(isUp ? "WebKit is up after \(time) s" : "WEBKIT DID NOT START in \(time) s, the tests go on")
+        note(hasStarted ? "WebKit is up after \(time) s" : "WEBKIT DID NOT START in \(time) s, the tests go on")
     }
 
     /// A page is there, and WebKit takes a cookie, tells of it, deletes it and tells of that too, so
