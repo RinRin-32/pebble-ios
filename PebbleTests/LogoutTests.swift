@@ -360,6 +360,52 @@ import WebKit
         #expect(found.count == 1 && slow.questions == 3)
     }
 
+    /// What came late is used for a while. A newer answer counts more.
+    @Test(.timeLimit(.minutes(1))) func aLogoutAfterALateLoginCounts() async throws {
+        let slow = Slow(login(), old, defaults)
+        slow.getStuck()
+        #expect(await slow.page.login(for: old) == nil)
+        slow.data.answerAll()
+        try await slow.settle()
+        #expect(slow.page.hasLogin)
+        (slow.data.cookies, slow.time.isOver, slow.changes) = ([], false, 0)
+        slow.page.lookForLogin()
+        try await slow.settle()
+        #expect(slow.changes == 1)
+        #expect(await slow.page.login(for: old) == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func lookingGoesOnWhileOneAnswerIsMissing() async throws {
+        let slow = Slow(login(), old, defaults)
+        #expect(await slow.page.login(for: old) != nil)
+        slow.getStuck()
+        slow.page.lookForLogin()
+        try await slow.settle()
+        #expect(slow.data.isAsked && slow.changes == 0)
+        (slow.data.answers, slow.time.isOver, slow.data.cookies) = (.max, false, [])
+        slow.page.lookForLogin()
+        try await slow.settle()
+        #expect(slow.changes == 1 && !slow.page.hasLogin)
+    }
+
+    /// WebKit answers nothing for a long time.
+    @Test(.timeLimit(.minutes(1))) func lookingDoesNotPileUpQuestions() async throws {
+        let slow = Slow(login(), old, defaults)
+        #expect(await slow.page.login(for: old) != nil)
+        slow.getStuck()
+        for _ in 1...6 {
+            slow.page.lookForLogin()
+            try await slow.settle()
+        }
+        #expect(slow.questions == 3)
+        (slow.time.isOver, slow.data.cookies) = (false, [])
+        slow.data.answerAll()
+        try await slow.settle()
+        slow.page.lookForLogin()
+        try await slow.settle()
+        #expect(slow.questions == 4 && !slow.page.hasLogin)
+    }
+
     enum Leaving: CaseIterable { case logout, newAddress }
 
     @Test(.timeLimit(.minutes(1)), arguments: Leaving.allCases)
