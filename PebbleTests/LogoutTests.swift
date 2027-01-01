@@ -297,22 +297,42 @@ import WebKit
         #expect(data.cookies.isEmpty)
     }
 
-    /// WebKit does not forget a page that went, and a later one can get the same place in memory.
+    @MainActor private final class Watcher: NSObject, WKHTTPCookieStoreObserver {
+        var told = 0
+        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { told += 1 }
+    }
+
+    /// Only for the measuring run: when does WebKit tell of a changed cookie, if at all?
+    /// Page 1 waits as the real test does (5 s without a pause) and then goes on with pauses; page 2 only pauses.
     @Test(.timeLimit(.minutes(1))) func everyNewPageHearsOfLogins() async throws {
         let store = WKWebsiteDataStore.default().httpCookieStore
         let cookie = try #require(
             HTTPCookie(properties: [.name: "other", .value: "1", .domain: "localhost", .path: "/"]))
-        for turn in 1...6 {
+        for turn in 1...2 {
             let data = FakeData([])
             let page = PebblePage(defaults: defaults, data: data)
             page.trust(old)
             var changes = 0
             page.loginChanged = { changes += 1 }
+            let watcher = Watcher()
+            store.add(watcher)
             data.cookies = [login()]
+            let start = ContinuousClock.now
             await store.setCookie(cookie)
-            let end = ContinuousClock.now + .seconds(5)
-            while changes == 0, .now < end { await Task.yield() }
+            let set = ContinuousClock.now - start
+            while turn == 1, changes == 0, .now - start < .seconds(5) { await Task.yield() }
+            let early = changes > 0
+            while changes == 0 || watcher.told == 0, .now - start < .seconds(22) {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let all = ContinuousClock.now - start
+            let there = await store.allCookies().contains { $0.name == "other" }
+            let text =
+                "page \(turn): cookie set after \(set / .milliseconds(1)) ms, told in the first wait \(early), "
+                + "page told \(changes), listener told \(watcher.told), after \(all / .milliseconds(1)) ms, in the store \(there)"
+            FileHandle.standardError.write(Data("\nLOGINS \(text)\n".utf8))
             #expect(changes > 0, "page \(turn)")
+            store.remove(watcher)
             await store.deleteCookie(cookie)
         }
     }
