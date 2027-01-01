@@ -18,8 +18,10 @@ final class AppTests: XCTestCase {
         isReady = true
     }
 
-    override func tearDown() async throws {
-        if isReady { staysOpen() }
+    /// Not `async`: after a failure in an `async` test that would wait forever for the main thread.
+    override nonisolated func tearDown() {
+        nonisolated(unsafe) let test = self
+        MainActor.assumeIsolated { if test.isReady { test.staysOpen() } }
     }
 
     /// Xcode often only says that something was not found, and XCTest drops what a failed test finds
