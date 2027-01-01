@@ -290,10 +290,10 @@ private struct EntrySettings: View {
             entries(.reminder)
             if settings.access.hasEntries {
                 Section {
-                    Toggle(isOn: $settings.access.changes) {
-                        Text("Let pebble make changes")
-                        Text("It asks in the chat first. Off: it can only read.")
-                    }
+                    Switch(
+                        title: Text("Let pebble make changes"),
+                        note: Text("It asks in the chat first. Off: it can only read."), isOn: $settings.access.changes
+                    )
                     .onChange(of: settings.access.changes) { model.device.settingsChanged() }
                 } header: {
                     Text("Changes")
@@ -310,18 +310,16 @@ private struct EntrySettings: View {
 
     private func entries(_ kind: EntryKind) -> some View {
         Section {
-            Toggle(isOn: isOn(kind)) {
-                Text(kind == .event ? "Let pebble see your calendar" : "Let pebble see your reminders")
-                Text(kind == .event ? "Then pick the calendars." : "Then pick the lists.")
-            }
+            Switch(
+                title: Text(kind == .event ? "Let pebble see your calendar" : "Let pebble see your reminders"),
+                note: Text(kind == .event ? "Then pick the calendars." : "Then pick the lists."), isOn: isOn(kind))
             if settings.access.isOn(kind) {
                 if model.allowed.entries.contains(kind) {
                     ForEach(lists[kind] ?? []) { list in
-                        Toggle(isOn: isPicked(kind, list.id)) {
-                            // A name is not a key for a translation.
-                            Text(verbatim: list.name)
-                            if !list.writable { Text("Can only be read") }
-                        }
+                        // A name is not a key for a translation.
+                        Switch(
+                            title: Text(verbatim: list.name), note: list.writable ? nil : Text("Can only be read"),
+                            isOn: isPicked(kind, list.id))
                     }
                 } else {
                     AllowInSettings(what: kind.name)
@@ -330,7 +328,7 @@ private struct EntrySettings: View {
         } header: {
             Text(kind.name)
         } footer: {
-            if kind == .event { Text("Pebble sees only what you pick, and only while this app is open.") }
+            Text("Pebble sees only what you pick, and only while this app is open.")
         }
     }
 
@@ -374,16 +372,14 @@ private struct LocationSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle(isOn: isOn) {
-                    Text("Let pebble use your location")
-                    Text("For places near you, only while the app is in front.")
-                }
+                Switch(
+                    title: Text("Let pebble use your location"),
+                    note: Text("For places near you, only while the app is in front."), isOn: isOn)
                 if settings.access.location {
                     if model.allowed.location {
-                        Toggle(isOn: $settings.access.exactLocation) {
-                            Text("Exact position")
-                            Text("Off: pebble learns only the area.")
-                        }
+                        Switch(
+                            title: Text("Exact position"), note: Text("Off: pebble learns only the area."),
+                            isOn: $settings.access.exactLocation)
                     } else {
                         AllowInSettings(what: "Location")
                     }
@@ -416,10 +412,9 @@ private struct SiriSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle(isOn: $settings.shortcuts) {
-                    Text("Let Siri and Shortcuts use pebble")
-                    Text("“Ask pebble”, “New chat” and “Voice mode”.")
-                }
+                Switch(
+                    title: Text("Let Siri and Shortcuts use pebble"),
+                    note: Text("“Ask pebble”, “New chat” and “Voice mode”."), isOn: $settings.shortcuts)
             } footer: {
                 Text(
                     "Also in Spotlight and for the Action button. Siri hears the question and the answer. Approvals are only in pebble itself, and what pebble asks you about follows your setting there."
@@ -441,10 +436,10 @@ private struct SharingSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle(isOn: $settings.sharing) {
-                    Text("Let the share sheet send to pebble")
-                    Text("Each time makes a new chat.")
-                }
+                Switch(
+                    title: Text("Let the share sheet send to pebble"), note: Text("Each time makes a new chat."),
+                    isOn: $settings.sharing
+                )
                 .onChange(of: settings.sharing) { model.sharingChanged() }
             } footer: {
                 Text(
@@ -454,6 +449,23 @@ private struct SharingSettings: View {
             }
         }
         .settingsPage("Share sheet")
+    }
+}
+
+/// A switch with a line below its title. VoiceOver would read the line as part of the name, and after
+/// "Off: …" say "on". As a hint it comes last.
+private struct Switch: View {
+    let title: Text
+    let note: Text?
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            title
+            note
+        }
+        .accessibilityLabel(title)
+        .accessibilityHint(note ?? Text(verbatim: ""))
     }
 }
 

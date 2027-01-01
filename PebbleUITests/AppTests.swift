@@ -492,9 +492,9 @@ final class AppTests: XCTestCase {
     /// The button of iOS that leads back to the list of the settings.
     private var back: XCUIElement { app.navigationBars.buttons["Settings"] }
 
-    /// iOS reads the line below the title as part of the name.
+    /// By its whole name: VoiceOver reads the line below the title as a hint, not as part of the name.
     private func toggle(_ title: String) -> XCUIElement {
-        app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        app.switches.matching(NSPredicate(format: "label == %@", title)).firstMatch
     }
 
     /// One part of the settings, with the settings open.
