@@ -36,7 +36,7 @@ import WebKit
         #expect(throws: SharedContent.Problem.unknownKind("a.txt")) {
             try content.add(file: Data([0xff, 0xfe, 0xff]), name: "a.txt", type: .plainText)
         }
-        #expect(throws: SharedContent.Problem.unknownKind("a.png")) {
+        #expect(throws: SharedContent.Problem.damaged("a.png")) {
             try content.add(file: Data("no picture".utf8), name: "a.png", type: .png)
         }
         let long = Data(count: SharedContent.maxTextBytes + 1)
@@ -75,31 +75,37 @@ import WebKit
         #expect(throws: SharedContent.Problem.tooMuch) { try content.add(file: pdf, name: "x.pdf", type: .pdf) }
     }
 
+    /// A photo as an iPhone makes them: 3000 x 1000 points of green, with a made-up place.
+    /// Not made here: the Macs of GitHub may not be able to write HEIC.
+    private static func photo() throws -> Data {
+        try Data(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "place.heic"))
+    }
+
     @Test func picturesAreSmallerAndHaveNoPlace() throws {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let picture = UIGraphicsImageRenderer(size: CGSize(width: 3000, height: 1000), format: format).image { _ in }
-        let original = NSMutableData()
-        let target = try #require(
-            CGImageDestinationCreateWithData(original, UTType.heic.identifier as CFString, 1, nil)
-                ?? CGImageDestinationCreateWithData(original, UTType.jpeg.identifier as CFString, 1, nil))
-        let place = [
-            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 48.8, kCGImagePropertyGPSLatitudeRef: "N"]
-        ]
-        CGImageDestinationAddImage(target, try #require(picture.cgImage), place as CFDictionary)
-        #expect(CGImageDestinationFinalize(target))
+        let original = try Self.photo()
         func properties(_ data: Data) throws -> [CFString: Any] {
             let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
             return try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
         }
-        #expect(try properties(original as Data)[kCGImagePropertyGPSDictionary] != nil)
+        #expect(try properties(original)[kCGImagePropertyGPSDictionary] != nil)
 
         var content = SharedContent()
-        try content.add(file: original as Data, name: "IMG_1.HEIC", type: .heic)
+        try content.add(file: original, name: "IMG_1.HEIC", type: .heic)
         #expect(content.files[0].name == "IMG_1.jpg" && content.files[0].type == "image/jpeg")
         let sent = try properties(content.files[0].data)
         #expect(sent[kCGImagePropertyPixelWidth] as? Int == 2048)
         #expect(sent[kCGImagePropertyGPSDictionary] == nil)
+    }
+
+    /// iOS hands over a black picture instead of an error.
+    @Test func aDamagedPictureIsNotSentAsABlackOne() throws {
+        var photo = try Self.photo()
+        let pixels = try #require(photo.range(of: Data("mdat".utf8))).upperBound
+        for i in (pixels + 400)..<photo.count { photo[i] = 0 }
+        var content = SharedContent()
+        #expect(throws: SharedContent.Problem.damaged("IMG_1.HEIC")) {
+            try content.add(file: photo, name: "IMG_1.HEIC", type: .heic)
+        }
     }
 
     @Test func aFileNameCannotAddAHeader() {

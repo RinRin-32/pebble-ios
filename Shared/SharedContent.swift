@@ -12,12 +12,13 @@ struct Upload: Equatable, Sendable {
 /// What was shared, made ready for pebble. No iOS calls to the outside here.
 struct SharedContent: Equatable, Sendable {
     enum Problem: Error, Equatable {
-        case tooBig(String, String), unknownKind(String), tooMany, tooMuch, noteTooLong, nothing
+        case tooBig(String, String), unknownKind(String), damaged(String), tooMany, tooMuch, noteTooLong, nothing
 
         var message: String {
             switch self {
             case .tooBig(let name, let limit): "“\(name)” is too big. pebble takes up to \(limit)."
             case .unknownKind(let name): "pebble cannot read “\(name)”. It takes pictures, PDFs and text."
+            case .damaged(let name): "“\(name)” cannot be opened. The file may be damaged."
             case .tooMany: "At most \(SharedContent.maxFiles) files at a time."
             case .tooMuch: "This is too much at once. Share fewer files."
             case .noteTooLong: "Your text is too long. pebble takes up to \(PebbleAPI.maxQuestion) characters here."
@@ -47,7 +48,7 @@ struct SharedContent: Equatable, Sendable {
         guard files.count < Self.maxFiles else { throw .tooMany }
         var file = Upload(name: name, type: type.preferredMIMEType ?? "text/plain", data: data)
         if type.conforms(to: .image) {
-            guard let small = Self.smaller(data) else { throw .unknownKind(name) }
+            guard let small = Self.smaller(data) else { throw .damaged(name) }
             file = Upload(name: (name as NSString).deletingPathExtension + ".jpg", type: "image/jpeg", data: small)
         } else if !type.conforms(to: .pdf) {
             guard type.conforms(to: .text), String(data: data, encoding: .utf8) != nil else {
@@ -88,6 +89,8 @@ struct SharedContent: Equatable, Sendable {
         let result = NSMutableData()
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
             let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+            // Of a damaged picture iOS makes a black one, without an error. It has no data.
+            image.dataProvider?.data != nil,
             let target = CGImageDestinationCreateWithData(result, UTType.jpeg.identifier as CFString, 1, nil)
         else { return nil }
         CGImageDestinationAddImage(target, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
