@@ -13,6 +13,14 @@ xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTes
   run, login, dialogs, windows, files, and the simulator's calendar through the
   device socket. Each test starts by ending all logins.
 - CI runs both, the format check and a search for secrets. Warnings are errors.
+- **What has to pass in CI:** on iOS 26 (`test-ios-26`) every test. On iOS 27 (`test`) the build and the
+  logic tests in Swift Testing. The classes `CookieListenerTests`, `LoginWatchTests` and `VoiceTests` and
+  the app tests run there too, but are only reported, in the summary of the job. A new class has to pass.
+  A run that broke down is red: no result, fewer tests than there are, or red without a failed test.
+  Why: on GitHub's iOS 27 simulator no page answered for minutes, in the whole app, and then it went on
+  by itself. On iOS 26 that did not happen, neither there nor on a Mac at a desk. Read the report each time all the
+  same: it may be a fault of the app. When iOS 27 has been green for some weeks, every test has to pass
+  there again.
 - When a voice test fails, its log says which kind it is. `STOOD STILL BEFORE THE LOCK`: the
   simulator or WebKit did not answer for 10 s, and the test says nothing about the app.
   `THE APP DID NOT END VOICE`: a fault of the app, also if something stood still.
@@ -22,6 +30,10 @@ xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTes
 - The voice tests are XCTest and not `async`: they turn the main run loop themselves. In CI on iOS 27
   `async` ones stood still, also after the page had answered. `RESUMED BUT NOT RUN` says that the
   answer came and Swift did not run the waiting task again; `NEITHER ANSWER NOR TIMER` that nothing came.
+- Before the first test that needs WebKit, `WebKitStart` waits once (`BeforeAllTests`), up to 90 s, until WebKit takes a
+  cookie, tells of it and deletes it. The app has no part in that. On GitHub's busy Mac this took 50 s.
+  `WebKit is up after …` says how long it took, `WEBKIT DID NOT START` is red. All limits after it are
+  the same as without it.
 - After a page on the screen made a sound, WebKit tells of no changed cookie until the app starts again
   (iOS 26.4, also without our app). The app in front therefore looks for the login itself, every 5 s.
   `CookieListenerTests` needs WebKit's notices, so it runs before every test with sound, by its name.
