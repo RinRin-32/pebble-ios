@@ -220,6 +220,28 @@ import WebKit
         #expect(data.cookies.isEmpty)
     }
 
+    /// A logout begins while the start still finishes an earlier one. In between nobody gets the login,
+    /// and if the app is closed there, the next start goes on with it.
+    @Test(.timeLimit(.minutes(1)), arguments: ["http://localhost:1", "https://pebble.example.com"])
+    func aLogoutDuringAStuckStartStaysNoted(earlier: String) async throws {
+        let data = FakeData([login()])
+        #expect(await removal(data, muchTime).begin(try ServerAddress(earlier)))
+        data.answers = 0
+        let page = PebblePage(defaults: defaults, data: data, limit: muchTime)
+        page.trust(old)
+        let start = Task { await page.finishLogout() }
+        while !data.isAsked { try await pause() }
+        page.startForgetting()
+        data.cookies = []
+        data.answerAll()
+        #expect(await start.value)
+        // It came back just now.
+        data.cookies = [login("newer")]
+        #expect(await page.login(for: old) == nil)
+        #expect(await removal(data, muchTime).finishEarlier())
+        #expect(data.cookies.isEmpty)
+    }
+
     /// A second tap while the first one works.
     @Test(.timeLimit(.minutes(1))) func aSecondLogoutIsIgnored() async throws {
         let data = FakeData([login()])

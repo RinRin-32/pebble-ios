@@ -63,6 +63,8 @@ struct WebKitData: WebData {
     private let limit: Limit
     private let defaults: UserDefaults
     private var pass = 0
+    /// Since the start began to finish an earlier logout. That does not count as done with it.
+    private var notedMeanwhile: Set<String> = []
     private var note: Note {
         didSet {
             let isDone = note.hosts.isEmpty && note.deleted.isEmpty
@@ -79,7 +81,10 @@ struct WebKitData: WebData {
     var isPending: Bool { !note.hosts.isEmpty || !note.deleted.isEmpty }
 
     /// From now on every login for this address is an old one, also after a new start.
-    func note(_ address: ServerAddress) { note.hosts.insert(address.host) }
+    func note(_ address: ServerAddress) {
+        note.hosts.insert(address.host)
+        notedMeanwhile.insert(address.host)
+    }
 
     /// False if WebKit does not answer. Then the login may still be there.
     func begin(_ address: ServerAddress) async -> Bool {
@@ -94,8 +99,9 @@ struct WebKitData: WebData {
 
     /// At the start of the app, before anything uses a login.
     func finishEarlier() async -> Bool {
+        notedMeanwhile = []
         guard let found = await removeOld(within: .seconds(10)) else { return false }
-        note.hosts = []
+        note.hosts.formIntersection(notedMeanwhile)
         // Only a start that no longer finds them knows that they are gone.
         if found == 0 { note.deleted = [] }
         return true
