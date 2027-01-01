@@ -297,6 +297,26 @@ import WebKit
         #expect(data.cookies.isEmpty)
     }
 
+    /// WebKit does not forget a page that went, and a later one can get the same place in memory.
+    @Test(.timeLimit(.minutes(1))) func everyNewPageHearsOfLogins() async throws {
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        let cookie = try #require(
+            HTTPCookie(properties: [.name: "other", .value: "1", .domain: "localhost", .path: "/"]))
+        for turn in 1...6 {
+            let data = FakeData([])
+            let page = PebblePage(defaults: defaults, data: data)
+            page.trust(old)
+            var changes = 0
+            page.loginChanged = { changes += 1 }
+            data.cookies = [login()]
+            await store.setCookie(cookie)
+            let end = ContinuousClock.now + .seconds(5)
+            while changes == 0, .now < end { await Task.yield() }
+            #expect(changes > 0, "page \(turn)")
+            await store.deleteCookie(cookie)
+        }
+    }
+
     /// The app started with a login and never saw it change.
     @Test(.timeLimit(.minutes(1))) func aLogoutIsNoticedAfterANewStart() async {
         let data = FakeData([login()])

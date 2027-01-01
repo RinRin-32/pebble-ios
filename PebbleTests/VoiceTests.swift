@@ -124,6 +124,12 @@ import WebKit
         try? await page.view.evaluateJavaScript(script) as? String
     }
 
+    /// It has to end: the simulator keeps the process otherwise.
+    private func freeze(_ view: WKWebView) {
+        view.evaluateJavaScript(
+            "const end = Date.now() + 45000; while (Date.now() < end) {}; 1", completionHandler: nil)
+    }
+
     private func lock() {
         isUnlocked = false
         NotificationCenter.default.post(
@@ -203,6 +209,21 @@ import WebKit
         #expect(model.page.view !== view)
         // Without its document the old page has no sound and sends nothing.
         #expect(try await view.evaluateJavaScript("typeof did") as? String == "undefined")
+    }
+
+    /// A page whose script never ends answers nothing, also not that its sound is paused.
+    @Test(.timeLimit(.minutes(1))) func aFrozenPageIsReplacedAndGoes() async throws {
+        let model = try await talk(Self.dictating)
+        weak let frozen = model.page.view
+        freeze(model.page.view)
+        let start = ContinuousClock.now
+        await model.page.endVoice()
+        #expect(.now - start < .seconds(20))
+        shown?.removeFromSuperview()
+        shown = nil
+        // Nothing that still waits for its answer keeps it, so its microphone goes with it.
+        try await untilNot { frozen != nil && .now - start < .seconds(30) }
+        #expect(frozen == nil)
     }
 
     /// Also if its sound comes only after the lock.

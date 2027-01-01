@@ -75,6 +75,9 @@ final class PebblePage: NSObject {
             self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
     }
 
+    /// WebKit would take a later page at the same place in memory for this one, and tell it nothing.
+    isolated deinit { view.configuration.websiteDataStore.httpCookieStore.remove(self) }
+
     private static func newView() -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -241,10 +244,23 @@ final class PebblePage: NSObject {
     }
 
     private func endCapture(_ view: WKWebView) async {
-        _ = await limit.atMost(.seconds(2), "Ending microphone and camera") {
-            await view.setMicrophoneCaptureState(.none)
-            await view.setCameraCaptureState(.none)
+        await ask(view, .seconds(2), "Ending microphone and camera") { view, done in
+            view.setMicrophoneCaptureState(.none) { [weak view] in
+                guard let view else { return done() }
+                view.setCameraCaptureState(.none, completionHandler: done)
+            }
         }
+    }
+
+    /// Whether the page answered in time. One that hangs is not kept by the question: it
+    /// could go on with its microphone.
+    @discardableResult private func ask(
+        _ view: WKWebView, _ time: DispatchTimeInterval, _ name: String,
+        _ question: @escaping @MainActor (WKWebView, @escaping @MainActor @Sendable () -> Void) -> Void
+    ) async -> Bool {
+        let (answered, done) = AsyncStream<Void>.makeStream()
+        question(view) { done.yield() }
+        return await limit.atMost(time, name) { for await _ in answered { break } }
     }
 
     nonisolated private static let trace = Logger(subsystem: "io.github.rinrin32.pebble.ios", category: "trace")
@@ -260,17 +276,23 @@ final class PebblePage: NSObject {
         }
         let (view, number) = (view, actionNumber)
         let wasOn = view.microphoneCaptureState != .none
-        async let ended = limit.atMost(.seconds(2), "Ending voice mode") {
+        async let ended = ask(view, .seconds(2), "Ending voice mode") { view, done in
             // An error means that the page went away, and voice mode with it.
-            _ = try? await view.callAsyncJavaScript(
-                Self.endVoiceScript, arguments: ["number": number], in: nil, contentWorld: .page)
-            Self.trace.error("TRACE the script answered")
+            view.callAsyncJavaScript(
+                Self.endVoiceScript, arguments: ["number": number], in: nil, in: .page
+            ) { _ in
+                Self.trace.error("TRACE the script answered")
+                done()
+            }
         }
         await endCapture(view)
         Self.trace.error("TRACE capture ended")
         // Anything else that plays, also if pebble's buttons have changed.
-        await view.pauseAllMediaPlayback()
-        await popup?.view.pauseAllMediaPlayback()
+        for view in [view, popup?.view].compactMap(\.self) {
+            await ask(view, .seconds(2), "Pausing sound") { view, done in
+                view.pauseAllMediaPlayback(completionHandler: done)
+            }
+        }
         Self.trace.error("TRACE media paused")
         // A page that hangs, or a newer pebble with another button: the chat opens again without it.
         guard await !ended, wasOn, !isForgetting else { return }
