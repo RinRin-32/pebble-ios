@@ -28,7 +28,7 @@ xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTes
 | 8 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `aSavedChangeIsNotReportedAsStopped`, `whatMayBeSavedIsNeverNotDone`, `aSavedChangeIsAnsweredHoweverLong`, `aFailedChangeLeavesNothingBehind`, `aListMayGoAwayAtAnyMoment`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `aQuestionNeverUsesAnOldLogin`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar` |
 | 9 Siri and shortcuts | `approvalsAreLeftToTheApp`, `onlyKnownCalls`, `askingNeedsAnUnlockedPhone`, `shortcutsNeedTheirSwitchAndALogin`, `aRunningQuestionStops`, `aLockedPhoneAsksNothing`, `aNewerActionReplacesVoiceMode`, `voiceModeDoesNotStartLate`, `aLostAnswerIsNotAskedTwice` |
 | 10 only in front | `connectsOnlyInFront`, `aQuestionFromBehindGetsNothingOfThePhone`, `notInTheBackground` |
-| 11 share sheet | `theShareSheetHasTheLoginOnlyWhileItIsOn`, `aStartAfterALogoutClearsTheShareSheet`, `testShareSheet` |
+| 11 share sheet | `theShareSheetHasTheLoginOnlyWhileItIsOn`, `aStartAfterALogoutClearsTheShareSheet`, `sharedTextIsNeverInTheMessage`, `aNewAddressMeanwhileGetsNothing`, `cancellingSaysThatPebbleMayHaveIt`, `testShareSheet` |
 
 ## By hand, on an iPhone
 
@@ -60,6 +60,7 @@ The simulator cannot show these. Install the app with your own team in
 12. **Action button, Spotlight, Shortcuts**: "New chat" and "Voice mode", with the app
     closed and with it open.
 13. **Share sheet**: share a page from Safari, a photo, a PDF and selected text. Each
-    makes one new chat with it. Log out and share again: it says to log in first.
+    makes one new chat with it. The photo should be one taken by the iPhone (HEIC). Also one
+    very large JPEG and ten photos at once. Log out and share again: it says to log in first.
 14. **Feels like an app**: tap twice, pinch, tap the message field: nothing zooms. Text in a
     message can still be selected and copied.

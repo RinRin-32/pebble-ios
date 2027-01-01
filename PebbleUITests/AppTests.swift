@@ -210,20 +210,28 @@ final class AppTests: XCTestCase {
         app.launchArguments = ["-address", server.absoluteString]
         app.launch()
         logIn()
-        try share(expecting: "Open pebble, log in, and switch on “Share sheet” in App settings.")
-        app.buttons["Cancel"].firstMatch.tap()
-
+        // Still on from an earlier run in the same simulator.
         openSettings()
         show("Share sheet")
         let sharing = app.switches["Let the share sheet send to pebble"]
+        if sharing.value as? String == "1" { sharing.flip() }
+        closeSettings()
+        try share(expecting: "Open pebble, log in, and switch on “Share sheet” in App settings.")
+        // iOS has a "Close" of its own next to it.
+        let page = app.navigationBars["New chat in pebble"]
+        page.buttons["Close"].tap()
+        XCTAssert(page.waitForNonExistence(timeout: 10))
+
+        openSettings()
+        show("Share sheet")
         XCTAssertEqual(sharing.value as? String, "0")
         sharing.flip()
         XCTAssertEqual(sharing.value as? String, "1")
-        back.tap()
-        app.buttons["Done"].firstMatch.tap()
-        app.webViews.firstMatch.buttons["Close settings"].tap()
+        closeSettings()
 
         try share(expecting: "export.json")
+        let address = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "//localhost", "//localhost")
+        XCTAssert(app.descendants(matching: .any).matching(address).firstMatch.exists)
         attach("share-sheet")
         app.buttons["Send"].firstMatch.tap()
         XCTAssert(app.staticTexts["Sent. The answer is in pebble."].waitForExistence(timeout: 15))
@@ -231,6 +239,12 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(sent?.count, 1)
         let body = try XCTUnwrap(sent?.first?["body"])
         XCTAssert(body.contains("filename=\"export.json\"") && body.contains("\r\n\r\nhello\r\n"), body)
+    }
+
+    private func closeSettings() {
+        back.tap()
+        app.buttons["Done"].firstMatch.tap()
+        app.webViews.firstMatch.buttons["Close settings"].tap()
     }
 
     private func share(expecting text: String) throws {

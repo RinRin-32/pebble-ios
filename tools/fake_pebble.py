@@ -83,6 +83,8 @@ const general = { id: "general", label: "General", lead: "", icon: "M4 7h16", re
 const content = { groups: () => [{ title: "", pages: [general] }], find: (id) => (id === "general" ? general : null) };
 const frame = new SettingsFrame(content, { dock: document.createElement("div"), signOut() {} });
 document.getElementById("settings").onclick = () => frame.open();
+// As pebble does. Without it the settings open only once.
+addEventListener("popstate", (e) => frame.onPopState(e.state));
 </script>"""
 FRAME = """<p style="color:#eee">Frame</p><script>
 navigator.mediaDevices.getUserMedia({ audio: true }).then(() => "allowed", (e) => e.name)
