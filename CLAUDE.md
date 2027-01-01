@@ -6,4 +6,7 @@
 - SwiftUI, iOS 17 or newer, Swift 6 concurrency, no warnings. Keep decision logic
   free of iOS calls so it can be tested.
 - This repo is public: no names, addresses, hostnames, team ids or tokens in it.
+- If you have the tools of pebble's knowledge vault: before you start, look there with
+  `kb_search` (repo `pebble-ios`) and `kb_read`. After a merged change, correct the
+  notes with `kb_write`: no secrets, open weaknesses or private data.
 - Work on a branch and open a pull request. Merging is up to the person.

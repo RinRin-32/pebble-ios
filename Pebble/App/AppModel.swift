@@ -73,6 +73,7 @@ final class AppModel {
             guard let self else { return }
             if !page.hasLogin { stopQuestions(.loggedOut) }
             device.restart()
+            Task { await self.updateSharedLogin() }
         }
         gate.asked = { [weak self] in self?.mayUse($0) == true }
         // Siri can start the app without opening it. Then nothing is given out.
@@ -86,6 +87,7 @@ final class AppModel {
         if page.hasToFinishLogout {
             // Logging out needs it, also when this start does not get further.
             if let address = settings.address { page.trust(address) }
+            SharedLogin.delete()
             starting = Task { if await page.finishLogout() { open() } }
         } else {
             open()
@@ -95,6 +97,15 @@ final class AppModel {
     private func open() {
         if let address = settings.address { page.load(address) }
         device.connectAgain()
+        Task { await updateSharedLogin() }
+    }
+
+    /// The share sheet has the login only while it is switched on and there is one.
+    func updateSharedLogin() async {
+        guard settings.sharing, let address = settings.address, let cookie = await page.login(for: address),
+            settings.sharing, address == settings.address
+        else { return SharedLogin.delete() }
+        SharedLogin(address: address.url.absoluteString, cookie: cookie).save()
     }
 
     /// Opens pebble at a new address. What the old one stored here is removed.
@@ -106,6 +117,7 @@ final class AppModel {
         await starting?.value
         guard address != settings.address else { return }
         device.disconnect()
+        SharedLogin.delete()
         if settings.address != nil, await !page.forget() { return }
         settings.use(address)
         page.load(address)
@@ -119,6 +131,7 @@ final class AppModel {
         stopQuestions(.loggedOut)
         await starting?.value
         device.disconnect()
+        SharedLogin.delete()
         guard await page.forget() else { return }
         page.reload()
         device.restart()

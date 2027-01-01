@@ -1,16 +1,5 @@
 import PebbleProtocol
 
-extension JSONValue: @retroactive ExpressibleByUnicodeScalarLiteral {}
-extension JSONValue: @retroactive ExpressibleByExtendedGraphemeClusterLiteral {}
-extension JSONValue: @retroactive ExpressibleByStringLiteral {
-    public init(stringLiteral value: String) { self = .string(value) }
-}
-extension JSONValue: @retroactive ExpressibleByDictionaryLiteral {
-    public init(dictionaryLiteral elements: (String, JSONValue)...) {
-        self = .object(Dictionary(elements) { $1 })
-    }
-}
-
 /// Reads params strictly: a field of the wrong type is an error, not a missing one.
 struct Params {
     let json: JSONValue

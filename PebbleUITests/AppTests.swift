@@ -205,6 +205,58 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(titles?.filter { $0 == title }.count, 2)
     }
 
+    /// A file from the app itself, shared to the app: the share sheet is the same everywhere.
+    func testShareSheet() async throws {
+        app.launchArguments = ["-address", server.absoluteString]
+        app.launch()
+        logIn()
+        // Still on from an earlier run in the same simulator.
+        openSettings()
+        show("Share sheet")
+        let sharing = app.switches["Let the share sheet send to pebble"]
+        if sharing.value as? String == "1" { sharing.flip() }
+        closeSettings()
+        try share(expecting: "Open pebble, log in, and switch on “Share sheet” in App settings.")
+        // iOS has a "Close" of its own next to it.
+        let page = app.navigationBars["New chat in pebble"]
+        page.buttons["Close"].tap()
+        XCTAssert(page.waitForNonExistence(timeout: 10))
+
+        openSettings()
+        show("Share sheet")
+        XCTAssertEqual(sharing.value as? String, "0")
+        sharing.flip()
+        XCTAssertEqual(sharing.value as? String, "1")
+        closeSettings()
+
+        try share(expecting: "export.json")
+        let address = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "//localhost", "//localhost")
+        XCTAssert(app.descendants(matching: .any).matching(address).firstMatch.exists)
+        attach("share-sheet")
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssert(app.staticTexts["Sent. The answer is in pebble."].waitForExistence(timeout: 15))
+        let sent = try await post("fake/chats", [:])["chats"] as? [[String: String]]
+        XCTAssertEqual(sent?.count, 1)
+        let body = try XCTUnwrap(sent?.first?["body"])
+        XCTAssert(body.contains("filename=\"export.json\"") && body.contains("\r\n\r\nhello\r\n"), body)
+    }
+
+    private func closeSettings() {
+        back.tap()
+        app.buttons["Done"].firstMatch.tap()
+        app.webViews.firstMatch.buttons["Close settings"].tap()
+    }
+
+    private func share(expecting text: String) throws {
+        app.webViews.firstMatch.buttons["Save a file"].tap()
+        let sheet = app.otherElements["ActivityListView"]
+        XCTAssert(sheet.waitForExistence(timeout: 10))
+        let pebble = sheet.cells["pebble"]
+        XCTAssert(pebble.waitForExistence(timeout: 10), sheet.debugDescription)
+        pebble.tap()
+        XCTAssert(app.staticTexts[text].waitForExistence(timeout: 15), app.debugDescription)
+    }
+
     func testLocation() async throws {
         app.resetAuthorizationStatus(for: .location)
         XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 48.8584, longitude: 2.2945))

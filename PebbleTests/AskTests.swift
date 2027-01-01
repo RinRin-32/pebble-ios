@@ -8,7 +8,7 @@ import os
 @testable import Pebble
 
 /// Plays pebble's web server for one test.
-private final class FakeServer: URLProtocol {
+final class FakeServer: URLProtocol {
     struct State {
         var calls: [String] = []
         var events = ""
@@ -17,6 +17,8 @@ private final class FakeServer: URLProtocol {
         var status = 200
         /// The answer to the question gets lost with this error.
         var error: URLError.Code?
+        /// A new chat gets no answer at all.
+        var isSilent = false
         /// The events stay open, as with a long answer.
         var hangs = false
         var cookie: String?
@@ -43,6 +45,14 @@ private final class FakeServer: URLProtocol {
             return
         }
         let (method, cookie) = (request.httpMethod ?? "", request.value(forHTTPHeaderField: "Cookie"))
+        if method == "POST",
+            Self.state.withLock({ state in
+                if state.isSilent { state.calls.append(path) }
+                return state.isSilent
+            })
+        {
+            return
+        }
         let (status, body, hangs) = Self.state.withLock { state -> (Int, String, Bool) in
             state.calls.append("\(method) \(path)")
             state.cookie = cookie

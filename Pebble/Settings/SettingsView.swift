@@ -7,6 +7,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case entries = "Calendar and reminders"
     case location = "Location"
     case siri = "Siri and Shortcuts"
+    case sharing = "Share sheet"
 
     var id: Self { self }
     var symbol: String {
@@ -15,6 +16,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .entries: "calendar"
         case .location: "location"
         case .siri: "mic"
+        case .sharing: "square.and.arrow.up"
         }
     }
 }
@@ -75,6 +77,7 @@ struct SettingsView: View {
                 case .entries: EntrySettings(model: model)
                 case .location: LocationSettings(model: model)
                 case .siri: SiriSettings(settings: model.settings)
+                case .sharing: SharingSettings(model: model)
                 }
             }
         }
@@ -111,6 +114,7 @@ struct SettingsView: View {
         case .entries: access.calendar || access.reminders ? "On" : "Off"
         case .location: access.location ? "On" : "Off"
         case .siri: model.settings.shortcuts ? "On" : "Off"
+        case .sharing: model.settings.sharing ? "On" : "Off"
         }
     }
 
@@ -120,7 +124,7 @@ struct SettingsView: View {
         case .general: if case .held = model.device.state { true } else { false }
         case .entries: EntryKind.allCases.contains { access.isOn($0) && !model.allowed.entries.contains($0) }
         case .location: access.location && !model.allowed.location
-        case .siri: false
+        case .siri, .sharing: false
         }
     }
 }
@@ -421,6 +425,33 @@ private struct SiriSettings: View {
             .listRowBackground(Color.card)
         }
         .settingsLook("Siri and Shortcuts")
+    }
+}
+
+private struct SharingSettings: View {
+    let model: AppModel
+    @Bindable private var settings: Settings
+
+    init(model: AppModel) {
+        (self.model, settings) = (model, model.settings)
+    }
+
+    var body: some View {
+        Form {
+            SettingsNote("Send pages, text, pictures and files from other apps to pebble.")
+            Section {
+                SettingsSwitch(
+                    "Let the share sheet send to pebble", note: "Each time makes a new chat.", isOn: $settings.sharing
+                )
+                .onChange(of: settings.sharing) { Task { await model.updateSharedLogin() } }
+            } footer: {
+                Text(
+                    "For this, your login is also kept in the keychain of this device. "
+                        + "Pictures are sent smaller and without their place.")
+            }
+            .listRowBackground(Color.card)
+        }
+        .settingsLook("Share sheet")
     }
 }
 

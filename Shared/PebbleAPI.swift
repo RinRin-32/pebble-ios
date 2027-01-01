@@ -9,7 +9,7 @@ struct Chat: Equatable, Sendable {
 
 enum AskProblem: Error, Equatable, CustomLocalizedStringResourceConvertible {
     case switchedOff, noAddress, loggedOut, locked, notSaved, tooLong, refused, unreachable(ConnectionCheck)
-    /// The question may have arrived, so asking again could start a second chat.
+    /// It may have arrived, so trying again could start a second chat.
     case maybeAsked
 
     var localizedStringResource: LocalizedStringResource {
@@ -20,7 +20,7 @@ enum AskProblem: Error, Equatable, CustomLocalizedStringResourceConvertible {
         case .locked: "The phone was locked. If pebble got the question, the answer is in the app."
         case .notSaved: "The address in pebble's App settings is not saved yet. Save it or discard it first."
         case .tooLong: "This is too long. pebble takes up to \(PebbleAPI.maxQuestion) characters here."
-        case .maybeAsked: "pebble may have got the question. Look in pebble before you ask again."
+        case .maybeAsked: "pebble may have got it. Look in pebble before you try again."
         case .refused: "pebble could not start the chat."
         case .unreachable(let check): "\(check.message)"
         }
@@ -45,12 +45,19 @@ struct PebbleAPI: Sendable {
         return config
     }
 
-    func start(_ message: String) async throws -> Chat {
+    func start(_ message: String, files: [Upload] = []) async throws -> Chat {
         var request = request("v1/api/cluster/workstreams/new")
         request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(
-            ["node_id": "auto", "persona": "chat", "initial_message": message])
+        let meta = try JSONEncoder().encode(["node_id": "auto", "persona": "chat", "initial_message": message])
+        if files.isEmpty {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = meta
+        } else {
+            let boundary = "pebble-\(UUID().uuidString)"
+            request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Self.form(meta, files, boundary: boundary)
+            request.timeoutInterval = 60
+        }
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: request)
@@ -67,6 +74,21 @@ struct PebbleAPI: Sendable {
             let node = answer?["target_node"]?.string
         else { throw AskProblem.maybeAsked }
         return Chat(id: id, node: node)
+    }
+
+    static func form(_ meta: Data, _ files: [Upload], boundary: String) -> Data {
+        var body = Data()
+        func part(_ header: String, _ data: Data) {
+            body += Data("--\(boundary)\r\nContent-Disposition: form-data; \(header)\r\n\r\n".utf8) + data
+            body += Data("\r\n".utf8)
+        }
+        part("name=\"meta\"", meta)
+        for file in files {
+            // A name must not be able to end its header.
+            let name = file.name.filter { !$0.isNewline && $0 != "\"" && $0 != "\\" }
+            part("name=\"file\"; filename=\"\(name)\"\r\nContent-Type: \(file.type)", file.data)
+        }
+        return body + Data("--\(boundary)--\r\n".utf8)
     }
 
     /// What the chat is doing, from now on: `thinking`, `running`, `attention`, `idle` or `error`.

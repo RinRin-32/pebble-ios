@@ -20,6 +20,8 @@ final class Settings {
         }
     }
     @ObservationIgnored var shortcutsOff: () -> Void = {}
+    /// Lets the share sheet have the login.
+    var sharing: Bool { didSet { defaults.set(sharing, forKey: "sharing") } }
     @ObservationIgnored var accessReduced: () -> Void = {}
     /// Made on first run. It names this phone to pebble and says nothing else.
     let deviceID: String
@@ -37,6 +39,7 @@ final class Settings {
             location: defaults.bool(forKey: "location"),
             exactLocation: defaults.bool(forKey: "exactLocation"))
         shortcuts = defaults.bool(forKey: "shortcuts")
+        sharing = defaults.bool(forKey: "sharing")
         if let id = defaults.string(forKey: "deviceID") {
             deviceID = id
         } else {
@@ -51,6 +54,7 @@ final class Settings {
         if address != nil {
             access = Access()
             shortcuts = false
+            sharing = false
         }
         address = new
         defaults.set(new.url.absoluteString, forKey: "address")

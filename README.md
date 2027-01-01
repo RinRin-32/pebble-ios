@@ -15,6 +15,8 @@ Calendar and Reminders.
   switch on "Exact position", and only while the app is in front.
 - Siri, Shortcuts, Spotlight and the Action button, off at first: "Ask pebble", "New
   chat" and "Voice mode". Approvals stay in pebble itself.
+- Share sheet, off at first: send a page, text, pictures, PDFs and text files to a new
+  chat from other apps.
 - pebble reaches your calendar, reminders and location only while the app is open
   and in front.
 
