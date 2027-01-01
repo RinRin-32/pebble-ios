@@ -51,7 +51,9 @@ final class PebblePage: NSObject {
     @ObservationIgnored private var lastLogin: String?
     /// Whether it was ever read. The first answer is no change.
     @ObservationIgnored private var isLoginKnown = false
-    @ObservationIgnored private var isLooking = false
+    /// The number of the question without an answer yet, and how many there were.
+    @ObservationIgnored private var looking: Int?
+    @ObservationIgnored private var looks = 0
     @ObservationIgnored private var isForgetting: Bool
     @ObservationIgnored private let data: any WebData
     @ObservationIgnored private let limit: Limit
@@ -368,19 +370,22 @@ final class PebblePage: NSObject {
     private func readLogin() async {
         guard let address else { return }
         let login = await readLogin(for: address)
-        guard login != lastLogin else { return }
+        let isNew = login != lastLogin
         (lastLogin, isLoginKnown) = (login, true)
-        loginChanged()
+        if isNew { loginChanged() }
     }
 
     /// WebKit tells of no changed cookie any more after a page on the screen made a sound, until the
     /// app starts again. So the app in front also looks itself, one question at a time.
-    func lookForLogin() {
-        guard !isLooking, !isForgetting, !couldNotLogOut else { return }
-        isLooking = true
+    /// `anew` also if the last one has no answer yet: WebKit may have lost it.
+    func lookForLogin(anew: Bool = false) {
+        guard anew || looking == nil, !isForgetting, !couldNotLogOut else { return }
+        looks += 1
+        let mine = looks
+        looking = mine
         Task {
             await readLogin()
-            isLooking = false
+            if looking == mine { looking = nil }
         }
     }
 

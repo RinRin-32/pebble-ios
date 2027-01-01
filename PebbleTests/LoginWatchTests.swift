@@ -3,9 +3,10 @@ import XCTest
 
 @testable import Pebble
 
-/// WebKit tells of a changed cookie, but of none any more after a page on the screen made a sound, as
-/// for "Read aloud". That is so in iOS 26.4 without anything of the app, until the app starts again.
-@MainActor final class CookieNoticeTests: XCTestCase {
+/// WebKit's own notices. After a page on the screen made a sound, as for "Read aloud", it tells of no
+/// changed cookie until the app starts again (iOS 26.4, also without our app). So this has to run
+/// before every test with sound. XCTest goes by the name of the class, and this one is the first.
+@MainActor final class CookieListenerTests: XCTestCase {
     private final class Listener: NSObject, WKHTTPCookieStoreObserver {
         var told = false
         func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { told = true }
@@ -29,30 +30,28 @@ import XCTest
         page.loginChanged = { changes += 1 }
         let other = Listener()
         store.add(other)
-        defer { store.remove(other) }
+        defer {
+            store.remove(other)
+            store.delete(cookie)
+        }
         data.cookies = [try self.cookie(ServerAddress.loginName, "old")]
         let start = ContinuousClock.now
         XCTAssert(answered("setCookie") { store.setCookie(cookie, completionHandler: $0) })
         while changes == 0, .now - start < .seconds(5) { self.turn() }
         if changes == 0 {
-            // Nobody was told: then the page has to find it itself.
-            if !other.told { page.lookForLogin() }
-            let end = ContinuousClock.now + .seconds(5)
-            while !other.told, changes == 0, .now < end { self.turn() }
-            XCTAssert(
-                changes > 0,
-                "\(other.told ? "OUR PAGE WAS NOT TOLD" : "OUR PAGE FOUND NO LOGIN"). Page \(turn), "
-                    + "after \((ContinuousClock.now - start) / .seconds(1)) s")
-            if changes > 0 { note("WebKit told nobody, page \(turn) found the login itself") }
+            // It has failed. Late, never, or only our page?
+            while changes == 0, .now - start < .seconds(20) { self.turn() }
+            XCTFail(
+                "\(other.told ? "OUR PAGE WAS NOT TOLD IN TIME" : "WEBKIT TOLD NOBODY"). Page \(turn) told: "
+                    + "\(changes > 0), after \((ContinuousClock.now - start) / .seconds(1)) s")
+            return false
         }
-        _ = answered("deleteCookie") { store.delete(cookie, completionHandler: $0) }
-        return changes > 0
+        return true
     }
+}
 
-    private func cookie(_ name: String, _ value: String) throws -> HTTPCookie {
-        try XCTUnwrap(HTTPCookie(properties: [.name: name, .value: value, .domain: "localhost", .path: "/"]))
-    }
-
+/// The app looks for the login itself, because WebKit does not always tell.
+@MainActor final class LoginWatchTests: XCTestCase {
     private var changes = 0
     private let address = try! ServerAddress("http://localhost:59999")
 
@@ -125,6 +124,36 @@ import XCTest
         XCTAssertEqual(changes, 1)
     }
 
+    /// That there was no login is known too, so the first one is a change.
+    func testALoginAfterNoneIsToldToWhoAsks() throws {
+        let data = FakeData([])
+        let page = PebblePage(defaults: testDefaults().0, data: data)
+        page.trust(address)
+        page.loginChanged = { [unowned self] in changes += 1 }
+        page.lookForLogin()
+        turn(for: 0.2)
+        data.cookies = [try cookie(ServerAddress.loginName, "one")]
+        var login: String?
+        Task { login = await page.login(for: address) }
+        until("answer") { login != nil }
+        XCTAssertEqual(changes, 1)
+    }
+
+    /// WebKit never answers one question.
+    func testALostAnswerDoesNotEndTheLooking() throws {
+        let data = FakeData([])
+        let model = model(data)
+        defer { SharedLogin.delete() }
+        turn(for: 0.2)
+        data.answers = 0
+        turn(for: 0.2)
+        data.answers = .max
+        data.cookies = [try cookie(ServerAddress.loginName, "one")]
+        model.phaseChanged(.background)
+        model.phaseChanged(.active)
+        until("the login is found") { model.page.hasLogin }
+    }
+
     /// As with "Read aloud", and with WebKit's own cookies.
     func testALogoutAfterASoundIsNoticed() throws {
         let store = WKWebsiteDataStore.default().httpCookieStore
@@ -161,5 +190,11 @@ import XCTest
         XCTAssert(answered("deleteCookie") { store.delete(login, completionHandler: $0) })
         until("the logout is noticed") { !model.page.hasLogin && SharedLogin.read() == nil }
         XCTAssertEqual(changes, 2)
+    }
+}
+
+@MainActor extension XCTestCase {
+    fileprivate func cookie(_ name: String, _ value: String) throws -> HTTPCookie {
+        try XCTUnwrap(HTTPCookie(properties: [.name: name, .value: value, .domain: "localhost", .path: "/"]))
     }
 }

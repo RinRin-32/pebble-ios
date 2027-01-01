@@ -302,7 +302,7 @@ final class AppModel {
         }
         loginWatch = timer
         RunLoop.main.add(timer, forMode: .common)
-        page.lookForLogin()
+        page.lookForLogin(anew: true)
     }
 
     private func leave() {
