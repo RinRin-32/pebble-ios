@@ -265,7 +265,7 @@ import WebKit
         #expect(pages.first == old.url)
         #expect(pages.count == 2 && pages.last != old.url)
         #expect(data.cookies.isEmpty)
-        #expect(try await page.view.evaluateJavaScript("document.body.innerText") as? String == "")
+        #expect(try await page.view.ask("document.body.innerText") as? String == "")
     }
 
     @Test(.timeLimit(.minutes(1))) func stuckAfterTheFirstPassGoesOn() async {
@@ -312,12 +312,17 @@ import WebKit
             defer { store.remove(other) }
             data.cookies = [login()]
             let start = ContinuousClock.now
-            await store.setCookie(cookie)
+            #expect(await answered("setCookie") { store.setCookie(cookie, completionHandler: $0) })
             while changes == 0, .now - start < .seconds(5) { try await pause() }
             if changes == 0 {
                 // It has failed. Late, never, or only our page?
                 while changes == 0, .now - start < .seconds(20) { try await pause() }
-                let isThere = await store.allCookies().contains { $0.value == cookie.value }
+                var isThere = false
+                _ = await answered("getAllCookies") { done in
+                    store.getAllCookies {
+                        isThere = $0.contains { $0.value == cookie.value }; done()
+                    }
+                }
                 let verdict =
                     other.told ? "OUR PAGE WAS NOT TOLD IN TIME" : "WEBKIT TOLD NOBODY, no statement about the app"
                 Issue.record(
@@ -325,10 +330,10 @@ import WebKit
                     \(verdict). Page \(turn) told: \(changes > 0), another listener told: \(other.told), \
                     cookie is there: \(isThere), after \((ContinuousClock.now - start) / .seconds(1)) s
                     """)
-                await store.deleteCookie(cookie)
+                _ = await answered("deleteCookie") { store.delete(cookie, completionHandler: $0) }
                 return
             }
-            await store.deleteCookie(cookie)
+            _ = await answered("deleteCookie") { store.delete(cookie, completionHandler: $0) }
         }
     }
 

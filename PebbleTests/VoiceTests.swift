@@ -126,23 +126,29 @@ import WebKit
 
     private func talk(_ html: String = talking) async throws -> AppModel {
         let model = try await model(html)
-        try await untilNot { await did(model.page) != "connected" }
-        try await untilNot { model.page.view.microphoneCaptureState != .active }
+        try await untilNot("voice connected") { await did(model.page) != "connected" }
+        try await untilNot("microphone on") { model.page.view.microphoneCaptureState != .active }
         return model
     }
 
     private struct TooSlow: Error { let verdict: String }
-    private func untilNot(_ waits: () async -> Bool) async throws {
+    private func untilNot(_ step: String, _ waits: () async -> Bool) async throws {
+        watch.step(step)
         let end = ContinuousClock.now + .seconds(25)
         while await waits() {
             // Without a pause when the test's own time is up.
-            guard .now < end, (try? await pause()) != nil else { throw TooSlow(verdict: watch.verdict) }
+            guard .now < end else { throw TooSlow(verdict: watch.verdict) }
+            watch.pausing(true)
+            guard (try? await pause()) != nil else { throw TooSlow(verdict: watch.verdict) }
+            watch.pausing(false)
         }
     }
 
-    private func did(_ page: PebblePage) async -> String? { await run(page, "did.join(' ')") }
-    private func run(_ page: PebblePage, _ script: String) async -> String? {
-        try? await page.view.evaluateJavaScript(script) as? String
+    private func did(_ page: PebblePage, line: Int = #line) async -> String? {
+        await run(page, "did.join(' ')", line: line)
+    }
+    private func run(_ page: PebblePage, _ script: String, line: Int = #line) async -> String? {
+        try? await page.view.ask(script, line: line) as? String
     }
 
     private func lock(_ sign: Sign, _ model: AppModel) {
@@ -175,11 +181,13 @@ import WebKit
         let (page, view) = (model.page, model.page.view)
         let start = ContinuousClock.now
         lock(sign, model)
-        try await untilNot { view.microphoneCaptureState != .none }
+        try await untilNot("microphone off") { view.microphoneCaptureState != .none }
         // WebKit itself tells of it after 3 s.
         #expect(.now - start < .seconds(5))
-        try await untilNot { await did(page) != "connected disconnected closed" }
-        try await untilNot { await run(page, "sounds.map((s) => s.state).join(' ')") != "closed closed" }
+        try await untilNot("voice closed") { await did(page) != "connected disconnected closed" }
+        try await untilNot("sounds closed") {
+            await run(page, "sounds.map((s) => s.state).join(' ')") != "closed closed"
+        }
         // Without this iOS can stop the app before the page is done.
         #expect(timesAsked == 1)
         // Unlocking starts nothing, and the chat is still the same page.
@@ -196,10 +204,11 @@ import WebKit
         let model = try await talk()
         let view = model.page.view
         lock(sign, model)
+        watch.step("microphone off, queue held")
         holdTheQueue { view.microphoneCaptureState != .none }
         #expect(view.microphoneCaptureState == .none)
         // It was voice mode that ended, not the page.
-        try await untilNot { await did(model.page) != "connected disconnected closed" }
+        try await untilNot("voice closed") { await did(model.page) != "connected disconnected closed" }
         #expect(model.page.view === view)
     }
 
@@ -213,7 +222,7 @@ import WebKit
     /// Behind, with nothing going on, until the app has stopped looking.
     private func stopsLooking(_ model: AppModel) async throws {
         model.phaseChanged(.background)
-        try await untilNot {
+        try await untilNot("no more looks") {
             let before = looks
             for _ in 0..<20 { try? await pause() }
             return looks != before
@@ -225,7 +234,7 @@ import WebKit
     func whatStartsBehindTheLockGoesOff(_ kind: String) async throws {
         let model = try await model("<p>The chat</p>")
         let view = model.page.view
-        try await untilNot { view.isLoading }
+        try await untilNot("page ready") { view.isLoading }
         try await stopsLooking(model)
         watch.lock()
         isUnlocked = false
@@ -238,26 +247,26 @@ import WebKit
               did.push("started");
             }); ''
             """)
-        try await untilNot { await did(model.page) != "started" }
-        try await untilNot { model.page.isRecording }
+        try await untilNot("late start") { await did(model.page) != "started" }
+        try await untilNot("late start off") { model.page.isRecording }
         #expect(await run(model.page, "String(track.muted || track.readyState == 'ended')") == "true")
         #expect(model.page.view === view)
         #expect(!watch.stoodStill(), "\(watch.verdict)")
     }
 
     private func isSeenAtTheLock(_ page: PebblePage) async throws {
-        try await untilNot { looks < 100 }
+        try await untilNot("100 looks") { looks < 100 }
         #expect(await run(page, "String(other.paused)") == "false")
         watch.lock()
         isUnlocked = false
-        try await untilNot { await run(page, "String(other.paused)") != "true" }
+        try await untilNot("sound off") { await run(page, "String(other.paused)") != "true" }
         #expect(!watch.stoodStill(), "\(watch.verdict)")
     }
 
     /// WebKit calls them all paused.
     @Test(.timeLimit(.minutes(1))) func soundBesideAPausedOneIsSeen() async throws {
         let model = try await model(Self.reading)
-        try await untilNot { await did(model.page) != "" }
+        try await untilNot("page ready") { await did(model.page) != "" }
         _ = await run(model.page, "reading.play(); reading.pause(); other.play(); ''")
         looks = 0
         model.phaseChanged(.background)
@@ -270,7 +279,7 @@ import WebKit
             .replacing("window.other = sound();", with: "")
         let model = try await model(silent)
         let page = model.page
-        try await untilNot { await did(page) != "" }
+        try await untilNot("page ready") { await did(page) != "" }
         looks = 0
         onLook = { [unowned self] in
             guard looks == 31 else { return }
@@ -287,7 +296,7 @@ import WebKit
         watch.lock()
         model.phaseChanged(.background)
         looks = 0
-        try await untilNot { looks < 100 }
+        try await untilNot("100 looks") { looks < 100 }
         #expect(await did(model.page) == "connected")
         model.phaseChanged(.active)
         #expect(await did(model.page) == "connected")
@@ -301,7 +310,7 @@ import WebKit
         watch.lock()
         await model.page.endedVoice()
         // WebKit tells of it a moment later.
-        try await untilNot { view.microphoneCaptureState != .none }
+        try await untilNot("microphone off") { view.microphoneCaptureState != .none }
         #expect(model.page.view === view)
         #expect(!watch.stoodStill(), "\(watch.verdict)")
     }
@@ -313,7 +322,7 @@ import WebKit
         await model.page.endedVoice()
         #expect(model.page.view !== view)
         // Without its document the old page has no sound and sends nothing.
-        try await untilNot { (try? await view.evaluateJavaScript("typeof did")) as? String != "undefined" }
+        try await untilNot("old page empty") { (try? await view.ask("typeof did")) as? String != "undefined" }
         #expect(!watch.stoodStill(), "\(watch.verdict)")
     }
 
@@ -329,12 +338,13 @@ import WebKit
         defer { screen.view.removeFromSuperview() }
         screen.view.frame = window.bounds
         screen.view.layoutIfNeeded()
-        try await untilNot { frozen?.isDescendant(of: screen.view) != true }
+        try await untilNot("page on the screen") { frozen?.isDescendant(of: screen.view) != true }
         let computing = autoreleasepool { FrozenPage(model.page.view) }
         defer { computing.end() }
         try await pause()
         let start = ContinuousClock.now
         autoreleasepool { lock(.told, model) }
+        watch.step("frozen page gone, queue held")
         holdTheQueue { frozen != nil }
         #expect(frozen == nil)
         #expect(.now - start < .seconds(5))
@@ -346,14 +356,14 @@ import WebKit
     func lockingStopsReadingAloud(comesLater: Bool) async throws {
         let model = try await model(Self.reading)
         let page = model.page
-        try await untilNot { await did(page) != "" }
+        try await untilNot("page ready") { await did(page) != "" }
         let paused = "[reading, other].map((s) => s.paused).join(' ')"
         _ = await run(page, "load(); other.play(); \(comesLater ? "" : "speak();") ''")
-        try await untilNot { await run(page, paused) != "\(comesLater) false" }
+        try await untilNot("sound on") { await run(page, paused) != "\(comesLater) false" }
         watch.lock()
         await page.endedVoice()
         if comesLater { _ = await run(page, "speak(); ''") }
-        try await untilNot { await did(page) != "stopped" }
+        try await untilNot("reading stopped") { await did(page) != "stopped" }
         #expect(await run(page, paused) == "true true")
         #expect(!watch.stoodStill(), "\(watch.verdict)")
     }
@@ -370,9 +380,9 @@ import WebKit
             </script></body>
             """)
         let page = model.page
-        try await untilNot { await did(page) != "" || page.view.isLoading }
+        try await untilNot("page ready") { await did(page) != "" || page.view.isLoading }
         try model.openFromShortcut(.voice)
-        try await untilNot {
+        try await untilNot("action in the page") {
             guard inThePage else { return false }; return await run(page, "String(window.pebbleAppAction)") != "1"
         }
         watch.lock()
@@ -381,8 +391,8 @@ import WebKit
         // Ready now. What waited looks every 200 ms, so a newer action goes through after it.
         _ = await run(page, "window.TS_SHELL = {}; ''")
         page.perform(.newChat)
-        try await untilNot { await did(page) == "" }
-        try await untilNot { page.waiting != nil }
+        try await untilNot("newer action done") { await did(page) == "" }
+        try await untilNot("nothing waits") { page.waiting != nil }
         #expect(await did(page) == "new")
         #expect(!watch.stoodStill(), "\(watch.verdict)")
     }
@@ -390,6 +400,6 @@ import WebKit
 
 extension PebblePage {
     fileprivate func endedVoice() async {
-        await withCheckedContinuation { ended in endVoice { ended.resume() } }
+        #expect(await answered("endVoice") { endVoice($0) })
     }
 }

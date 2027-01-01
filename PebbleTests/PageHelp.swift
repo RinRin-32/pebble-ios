@@ -5,6 +5,68 @@ import WebKit
 /// Into the log of the test run.
 func note(_ text: String) { FileHandle.standardError.write(Data("\nNOTE \(text)\n".utf8)) }
 
+/// Between two looks at something a test waits for. `Task.yield()` would keep the main thread busy,
+/// which WebKit needs for its answers. Not `Task.sleep`: in CI on iOS 27 it perhaps never came back.
+/// Throws when the test's time is up.
+func pause() async throws {
+    try Task.checkCancellation()
+    Sleeps.begin()
+    await withCheckedContinuation { continuation in
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(15)) { continuation.resume() }
+    }
+    try Task.checkCancellation()
+}
+
+/// Waits for WebKit's answer, at most 5 s. In CI on iOS 27 tests waited for ever although the page
+/// and the main thread answered, perhaps for a lost answer of an `async` call. So this uses the
+/// completion handler, and a run loop timer for the end. False, and a note, without an answer.
+@MainActor func answered(
+    _ question: String, line: Int = #line, _ ask: (@escaping @MainActor @Sendable () -> Void) -> Void
+) async -> Bool {
+    let test = Test.current?.name ?? ""
+    return await withCheckedContinuation { continuation in
+        let wait = Wait {
+            if !$0 { note("NO ANSWER to <\(question)>, \(test) line \(line)") }
+            continuation.resume(returning: $0)
+        }
+        ask { wait.end(true) }
+    }
+}
+
+/// Ends once: with the answer, or after 5 s.
+@MainActor private final class Wait {
+    private var timer: Timer?
+    private let tell: (Bool) -> Void
+
+    init(_ tell: @escaping (Bool) -> Void) {
+        self.tell = tell
+        let timer = Timer(timeInterval: 5, repeats: false) { [self] _ in MainActor.assumeIsolated { end(false) } }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func end(_ inTime: Bool) {
+        guard let timer else { return }
+        timer.invalidate()
+        self.timer = nil
+        tell(inTime)
+    }
+}
+
+extension WKWebView {
+    /// Nil also without an answer, which counts as "not yet". Throws the page's own error.
+    func ask(_ script: String, line: Int = #line) async throws -> Any? {
+        var (answer, problem): (Any?, (any Error)?)
+        _ = await answered(script, line: line) { done in
+            evaluateJavaScript(script) {
+                (answer, problem) = ($0, $1); done()
+            }
+        }
+        if let problem { throw problem }
+        return answer
+    }
+}
+
 /// A page that computes and answers nothing. WebKit keeps its process for as long as that takes,
 /// so `end` stops it: it would take a processor from the tests after it.
 @MainActor struct FrozenPage {
@@ -28,15 +90,18 @@ func note(_ text: String) { FileHandle.standardError.write(Data("\nNOTE \(text)\
 /// Says in the log every 10 s where a slow test is.
 @MainActor final class Steps {
     var now = "start"
-    private var watch: Task<Void, Never>?
+    private var timer: Timer?
 
     init(_ test: String) {
         let start = ContinuousClock.now
-        watch = Task { [weak self] in
-            while (try? await Task.sleep(for: .seconds(10))) != nil, let now = self?.now {
+        let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let now = self?.now else { return }
                 note("\(test): still at \(now) after \((ContinuousClock.now - start) / .seconds(1)) s")
             }
         }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
-    isolated deinit { watch?.cancel() }
+    isolated deinit { timer?.invalidate() }
 }

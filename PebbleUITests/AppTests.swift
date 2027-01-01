@@ -415,7 +415,8 @@ final class AppTests: XCTestCase {
 
     private func logIn() {
         let web = app.webViews.firstMatch
-        XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 20))
+        // GitHub's Mac sometimes needs 20 s to start WebKit's processes. No promise of the app.
+        XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 60))
         web.buttons["Log in"].tap()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 10))
     }

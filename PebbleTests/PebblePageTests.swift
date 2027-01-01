@@ -41,7 +41,7 @@ import WebKit
     private func loaded(_ view: WKWebView, isBlank: Bool = false) async throws {
         let isThere = "\(isBlank) || location.protocol !== 'about:' && document.readyState === 'complete'"
         while view.isLoading { try await pause() }
-        while try await view.evaluateJavaScript(isThere) as? Bool != true { try await pause() }
+        while try await view.ask(isThere) as? Bool != true { try await pause() }
     }
 
     /// The app's script adds the button after the page has loaded.
@@ -56,11 +56,11 @@ import WebKit
     }
 
     private func run(_ page: PebblePage, _ script: String) async throws -> String? {
-        try await page.view.evaluateJavaScript(script) as? String
+        try await page.view.ask(script) as? String
     }
 
     private func click(_ page: PebblePage) async throws {
-        _ = try await page.view.evaluateJavaScript("document.getElementById('pebble-app-settings').click(); 1")
+        _ = try await page.view.ask("document.getElementById('pebble-app-settings').click(); 1")
     }
 
     /// Each page kept would keep its web process too.
@@ -163,7 +163,7 @@ import WebKit
 
     @Test(.timeLimit(.minutes(1))) func pagesCannotSeeTheAppsMessages() async throws {
         let page = try await page()
-        let type = try await page.view.evaluateJavaScript("typeof (window.webkit?.messageHandlers?.pebbleApp)")
+        let type = try await page.view.ask("typeof (window.webkit?.messageHandlers?.pebbleApp)")
         #expect(type as? String == "undefined")
     }
 
@@ -175,7 +175,7 @@ import WebKit
             """
         let page = try await page(html)
         page.view.frame = CGRect(x: 0, y: 0, width: 300, height: 600)
-        _ = try await page.view.evaluateJavaScript("window.open('/popup'); 1")
+        _ = try await page.view.ask("window.open('/popup'); 1")
         while page.popup == nil { try await pause() }
         let popup = try #require(page.popup).view
         popup.stopLoading()
@@ -185,7 +185,7 @@ import WebKit
             try await loaded(view)
             while view.scrollView.maximumZoomScale != 1 { try await pause() }
             #expect(view.scrollView.minimumZoomScale == 1)
-            let styles = try await view.evaluateJavaScript(
+            let styles = try await view.ask(
                 """
                 const of = (name) => getComputedStyle(document.querySelector(name));
                 [of("p").webkitUserSelect, of("button").webkitUserSelect,
@@ -209,7 +209,7 @@ import WebKit
             """, baseURL: address.url)
         try await loaded(page.view)
         // Scripts of the app count as a tap. It comes last, so the others would be there too.
-        _ = try await page.view.evaluateJavaScript("window.open('https://example.com/tap'); 1")
+        _ = try await page.view.ask("window.open('https://example.com/tap'); 1")
         while !opened.contains(where: { $0.path() == "/tap" }) { try await pause() }
         #expect(opened.map { $0.path() } == ["/tap"])
         #expect(page.popup == nil)
@@ -234,7 +234,7 @@ import WebKit
         let preferences = page.view.configuration.preferences
         page.view.loadHTMLString("<p>pebble</p>", baseURL: URL(string: "http://localhost:59999"))
         try await loaded(page.view)
-        _ = try await page.view.evaluateJavaScript("window.open('http://localhost:59999/v1/api/mcp/oauth/start'); 1")
+        _ = try await page.view.ask("window.open('http://localhost:59999/v1/api/mcp/oauth/start'); 1")
         while !preferences.isFraudulentWebsiteWarningEnabled { try await pause() }
         #expect(page.popup != nil)
         page.popup = nil
@@ -256,14 +256,14 @@ import WebKit
         """
 
     private func did(_ page: PebblePage) async throws -> String? {
-        try await page.view.evaluateJavaScript("did.join(' ')") as? String
+        try await page.view.ask("did.join(' ')") as? String
     }
 
     @Test(.timeLimit(.minutes(1))) func shortcutsWaitForPebble() async throws {
         let page = try await page(Self.shell)
         page.perform(.open(Chat(id: "c'1", node: "n")))
         #expect(try await did(page) == "")
-        _ = try await page.view.evaluateJavaScript("start(); 1")
+        _ = try await page.view.ask("start(); 1")
         while try await did(page) == "" { try await pause() }
         #expect(try await did(page) == "interactive,c'1,n")
     }
@@ -272,9 +272,9 @@ import WebKit
         let page = try await page(Self.shell)
         page.perform(.voice)
         page.perform(.voice)
-        _ = try await page.view.evaluateJavaScript("start(); 1")
+        _ = try await page.view.ask("start(); 1")
         while try await did(page) == "" { try await pause() }
-        _ = try await page.view.evaluateJavaScript("document.querySelector('.composer-voice-btn').hidden = false; 1")
+        _ = try await page.view.ask("document.querySelector('.composer-voice-btn').hidden = false; 1")
         while try await did(page) == "new" { try await pause() }
         #expect(try await did(page) == "new voice")
     }
@@ -284,11 +284,11 @@ import WebKit
     func aNewerActionReplacesVoiceMode(waits: Bool) async throws {
         let page = try await page(Self.shell)
         page.perform(.voice)
-        while waits, try await page.view.evaluateJavaScript("window.pebbleAppAction ?? 0") as? Int != 1 {
+        while waits, try await page.view.ask("window.pebbleAppAction ?? 0") as? Int != 1 {
             try await pause()
         }
         page.perform(.open(Chat(id: "c", node: "n")))
-        _ = try await page.view.evaluateJavaScript(
+        _ = try await page.view.ask(
             "document.querySelector('.composer-voice-btn').hidden = false; start(); 1")
         while try await did(page) == "" { try await pause() }
         #expect(try await did(page) == "interactive,c,n")
@@ -301,7 +301,7 @@ import WebKit
         steps.now = "loading the page"
         let page = try await page(Self.shell)
         steps.now = "preparing the page"
-        _ = try await page.view.evaluateJavaScript(
+        _ = try await page.view.ask(
             """
             start();
             TS_APP.newChat = () => {
@@ -312,10 +312,17 @@ import WebKit
             1
             """)
         steps.now = "the action"
-        let done = try await page.view.callAsyncJavaScript(
-            PebblePage.actionScript,
-            arguments: ["action": "voice", "id": "", "node": "", "number": 1, "milliseconds": milliseconds],
-            contentWorld: .page)
+        var done: Any?
+        let isAnswered = await answered("the action") { end in
+            page.view.callAsyncJavaScript(
+                PebblePage.actionScript,
+                arguments: ["action": "voice", "id": "", "node": "", "number": 1, "milliseconds": milliseconds],
+                in: nil, in: .page
+            ) {
+                done = try? $0.get(); end()
+            }
+        }
+        #expect(isAnswered)
         steps.now = "reading what it did"
         #expect(done as? Bool == false)
         #expect(try await did(page) == before)
