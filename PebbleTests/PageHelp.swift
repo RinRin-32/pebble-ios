@@ -81,7 +81,9 @@ extension WKWebView {
     }
 
     /// Waits for an answer, at most 5 s. False, and a note, without one.
-    func answered(_ question: String, line: Int = #line, _ ask: (@escaping () -> Void) -> Void) -> Bool {
+    func answered(
+        _ question: String, line: Int = #line, _ ask: (@escaping @MainActor @Sendable () -> Void) -> Void
+    ) -> Bool {
         var isDone = false
         autoreleasepool { ask { isDone = true } }
         let end = ContinuousClock.now + .seconds(5)
