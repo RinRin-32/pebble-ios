@@ -13,6 +13,9 @@ xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTes
   run, login, dialogs, windows, files, and the simulator's calendar through the
   device socket. Each test starts by ending all logins.
 - CI runs both, the format check and a search for secrets. Warnings are errors.
+- When a voice test fails, its log says which kind it is. `STOOD STILL BEFORE THE LOCK`: the
+  simulator or WebKit did not answer for 10 s, and the test says nothing about the app.
+  `THE APP DID NOT END VOICE`: a fault of the app, also if something stood still.
 
 ## Where the safety rules are tested
 
@@ -45,6 +48,8 @@ The simulator cannot show these. Install the app with your own team in
    mode. Once more with pebble in front, and once locking during a call. Let pebble read
    a message aloud and lock: it stops too. Lock for a minute, then start "Voice mode" with
    the Action button: it stays on.
+   Start and end voice mode five times in a row and lock during the sixth: the orange dot
+   goes out as before.
 4. **A call** during voice mode, answered and declined. Afterwards it hears and
    speaks again.
 5. **Photos and files**: attach one from the library, one from the camera, a PDF.
