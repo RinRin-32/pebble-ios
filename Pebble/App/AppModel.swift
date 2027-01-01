@@ -74,7 +74,10 @@ final class AppModel {
         page.openSettings = { [weak self] in self?.showsSettings = true }
         page.loginChanged = { [weak self] in
             guard let self else { return }
-            if !page.hasLogin { stopQuestions(.loggedOut) }
+            if !page.hasLogin {
+                stopQuestions(.loggedOut)
+                SharedLogin.delete()
+            }
             device.restart()
             Task { await self.updateSharedLogin() }
         }
@@ -101,7 +104,7 @@ final class AppModel {
             // Logging out needs it, also when this start does not get further.
             if let address = settings.address { page.trust(address) }
             SharedLogin.delete()
-            starting = Task { if await page.finishLogout() { open() } }
+            starting = Task { if await page.finishLogout(), !isLeaving { open() } }
         } else {
             open()
         }
@@ -123,33 +126,42 @@ final class AppModel {
         SharedLogin(address: address.url.absoluteString, cookie: cookie).save()
     }
 
-    /// Opens pebble at a new address. What the old one stored here is removed.
-    func use(_ address: ServerAddress) async {
-        guard !isLeaving else { return }
-        isLeaving = true
-        defer { isLeaving = false }
-        stopQuestions(.loggedOut)
-        await starting?.value
-        guard address != settings.address else { return }
-        device.disconnect()
-        SharedLogin.delete()
-        if settings.address != nil, await !page.forget() { return }
-        settings.use(address)
-        page.load(address)
-        device.connectAgain()
+    /// Switched off, its login goes at once.
+    func sharingChanged() {
+        if !settings.sharing { return SharedLogin.delete() }
+        Task { await updateSharedLogin() }
     }
 
-    func logOut() async {
-        guard !isLeaving else { return }
+    /// Logs out, or opens pebble at a new address. What the old one stored here is removed. Nil if
+    /// that already happens, or for the same address. Everything that can be closed is closed before
+    /// the first task: that one may have to wait.
+    @discardableResult func startLeaving(for new: ServerAddress? = nil) -> Task<Void, Never>? {
+        guard !isLeaving, new == nil || new != settings.address else { return nil }
         isLeaving = true
-        defer { isLeaving = false }
         stopQuestions(.loggedOut)
-        await starting?.value
         device.disconnect()
         SharedLogin.delete()
-        guard await page.forget() else { return }
-        page.reload()
-        device.restart()
+        if settings.address != nil { page.startForgetting() }
+        return Task {
+            await finishLeaving(for: new)
+            isLeaving = false
+        }
+    }
+
+    func use(_ address: ServerAddress) async { await startLeaving(for: address)?.value }
+    func logOut() async { await startLeaving()?.value }
+
+    private func finishLeaving(for new: ServerAddress?) async {
+        await starting?.value
+        if settings.address != nil, await !page.forget() { return }
+        if let new {
+            settings.use(new)
+            page.load(new)
+            device.connectAgain()
+        } else {
+            page.reload()
+            device.restart()
+        }
     }
 
     /// Asks pebble in a new chat, for Siri and shortcuts. `open` needs the number.

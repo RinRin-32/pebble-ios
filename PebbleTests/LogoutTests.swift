@@ -186,6 +186,40 @@ import WebKit
         data.answerAll()
     }
 
+    /// Nothing of this waits for a task: in CI on iOS 27 none went on for minutes.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func leavingClosesEverythingAtOnce(newAddress: Bool) async throws {
+        _ = await AppModel.main.page.login(for: old)
+        let data = FakeData([login()])
+        // An earlier logout, and WebKit does not answer: this start is stuck.
+        #expect(await removal(data, muchTime).begin(old))
+        data.answers = 0
+        let model = model(data, muchTime)
+        SharedLogin(address: "http://localhost:1/", cookie: "old").save()
+        let work = newAddress ? model.startLeaving(for: new) : model.startLeaving()
+        // No `await` since then.
+        #expect(model.isLeaving)
+        #expect(SharedLogin.read() == nil)
+        #expect(model.device.state == .off)
+        #expect(removal(data, muchTime).isPending)
+        data.answerAll()
+        await work?.value
+        #expect(!model.isLeaving && model.settings.address == (newAddress ? new : old))
+        #expect(model.startLeaving(for: model.settings.address!) == nil, "the same address is no leaving")
+    }
+
+    /// As above, without an earlier logout.
+    @Test(.timeLimit(.minutes(1))) func theRemovalIsNotedAtOnce() async throws {
+        let data = FakeData([login()])
+        let model = model(data, muchTime)
+        #expect(!removal(data, muchTime).isPending)
+        let work = model.startLeaving()
+        #expect(removal(data, muchTime).isPending)
+        #expect(await model.page.login(for: old) == nil)
+        await work?.value
+        #expect(data.cookies.isEmpty)
+    }
+
     /// A second tap while the first one works.
     @Test(.timeLimit(.minutes(1))) func aSecondLogoutIsIgnored() async throws {
         let data = FakeData([login()])

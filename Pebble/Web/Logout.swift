@@ -78,9 +78,12 @@ struct WebKitData: WebData {
 
     var isPending: Bool { !note.hosts.isEmpty || !note.deleted.isEmpty }
 
+    /// From now on every login for this address is an old one, also after a new start.
+    func note(_ address: ServerAddress) { note.hosts.insert(address.host) }
+
     /// False if WebKit does not answer. Then the login may still be there.
     func begin(_ address: ServerAddress) async -> Bool {
-        note.hosts.insert(address.host)
+        note(address)
         return await removeOld(within: .seconds(10)) != nil
     }
 

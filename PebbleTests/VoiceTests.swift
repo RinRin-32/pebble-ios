@@ -398,6 +398,16 @@ import XCTest
         XCTAssertFalse(watch.stoodStill(), watch.verdict)
     }
 
+    /// Before any task of the logout has run.
+    func testLoggingOutTurnsTheMicrophoneOffAtOnce() throws {
+        let model = try talk()
+        let view = model.page.view
+        watch.step("microphone off, queue held")
+        holdingTheQueue({ model.startLeaving() }, while: { view.microphoneCaptureState != .none })
+        XCTAssert(view.microphoneCaptureState == .none)
+        try untilNot("logged out") { model.isLeaving }
+    }
+
     func testVoiceModeThatStaysGoesWithItsPage() throws {
         let model = try talk(Self.stuck)
         let view = model.page.view

@@ -67,6 +67,8 @@ final class PebblePage: NSObject {
     @ObservationIgnored private var looking: Int?
     @ObservationIgnored private var looks = 0
     @ObservationIgnored private var isForgetting: Bool
+    /// A logout began, perhaps while an earlier one is still being finished.
+    @ObservationIgnored private var hasToForget = false
     @ObservationIgnored private let data: any WebData
     @ObservationIgnored private let limit: Limit
     @ObservationIgnored private let removal: LoginRemoval
@@ -241,8 +243,20 @@ final class PebblePage: NSObject {
     /// At the start, before the first page. False if WebKit does not answer.
     func finishLogout() async -> Bool {
         couldNotLogOut = await !removal.finishEarlier()
-        isForgetting = false
+        isForgetting = hasToForget
         return !couldNotLogOut
+    }
+
+    /// What needs no answer: nobody gets the login any more, its removal is noted for the next start,
+    /// and microphone, camera and sound end. `forget` has to follow.
+    func startForgetting() {
+        guard let address else { return }
+        (isForgetting, hasToForget) = (true, true)
+        leaveLogin()
+        removal.note(address)
+        popup?.view.setMicrophoneCaptureState(.none, completionHandler: nil)
+        popup?.view.setCameraCaptureState(.none, completionHandler: nil)
+        endVoice()
     }
 
     /// Removes the login and everything else pebble's pages stored here. False if WebKit
@@ -252,7 +266,7 @@ final class PebblePage: NSObject {
         isForgetting = true
         leaveLogin()
         waiting = nil
-        defer { isForgetting = false }
+        defer { (isForgetting, hasToForget) = (false, false) }
         couldNotLogOut = await !removal.begin(address)
         // Also without an answer: the old chat and its microphone end.
         if let popup { _ = await end(popup.view) }
