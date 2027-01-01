@@ -56,6 +56,33 @@ import WebKit
     /// Something of voice mode that the app cannot end.
     private static let stuck = dictating.replacing("<p>", with: "<div class='voice'></div><p>")
 
+    /// "Read aloud" as pebble does it, with silence to read: the button is busy while the
+    /// sound loads. The second player has no button.
+    private static let reading = """
+        <body><button class="msg-tts-btn"></button><script>
+        window.did = [];
+        const sound = () => {
+          const wav = new DataView(new ArrayBuffer(44 + 160000));
+          const text = (at, s) => [...s].forEach((c, i) => wav.setUint8(at + i, c.charCodeAt(0)));
+          text(0, "RIFF"); wav.setUint32(4, 160036, true); text(8, "WAVEfmt ");
+          wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+          wav.setUint32(24, 8000, true); wav.setUint32(28, 16000, true); wav.setUint16(32, 2, true);
+          wav.setUint16(34, 16, true); text(36, "data"); wav.setUint32(40, 160000, true);
+          return new Audio(URL.createObjectURL(new Blob([wav], { type: "audio/wav" })));
+        };
+        const button = document.querySelector("button");
+        window.reading = sound();
+        window.other = sound();
+        button.onclick = () => { reading.pause(); button.classList.remove("is-playing"); did.push("stopped"); };
+        window.load = () => button.classList.add("is-busy");
+        window.speak = () => {
+          button.classList.add("is-playing");
+          reading.play();
+          Promise.resolve().then(() => button.classList.remove("is-busy"));
+        };
+        </script></body>
+        """
+
     private func model(_ html: String) async throws -> AppModel {
         let settings = Settings(defaults: defaults)
         settings.shortcuts = true
@@ -155,6 +182,23 @@ import WebKit
         let view = model.page.view
         await model.page.endVoice()
         #expect(model.page.view !== view)
+        // Without its document the old page has no sound and sends nothing.
+        #expect(try await view.evaluateJavaScript("typeof did") as? String == "undefined")
+    }
+
+    /// Also if its sound comes only after the lock.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func lockingStopsReadingAloud(comesLater: Bool) async throws {
+        let model = try await model(Self.reading)
+        let page = model.page
+        try await untilNot { await did(page) != "" }
+        let paused = "[reading, other].map((s) => s.paused).join(' ')"
+        _ = await run(page, "load(); other.play(); \(comesLater ? "" : "speak();") ''")
+        try await untilNot { await run(page, paused) != "\(comesLater) false" }
+        await page.endVoice()
+        if comesLater { _ = await run(page, "speak(); ''") }
+        try await untilNot { await did(page) != "stopped" }
+        #expect(await run(page, paused) == "true true")
     }
 
     /// Asked for by a shortcut, and the phone is locked before pebble is ready.

@@ -261,9 +261,16 @@ final class PebblePage: NSObject {
                 Self.endVoiceScript, arguments: ["number": number], in: nil, contentWorld: .page)
         }
         await endCapture(view)
+        // Anything else that plays, also if pebble's buttons have changed.
+        await view.pauseAllMediaPlayback()
+        await popup?.view.pauseAllMediaPlayback()
         // A page that hangs, or a newer pebble with another button: the chat opens again without it.
-        guard await !ended, wasOn, view === self.view, !isForgetting, let address else { return }
+        guard await !ended, wasOn, !isForgetting else { return }
         let url = view.url
+        // Taken off the screen alone, the old page would go on speaking.
+        _ = await end(view)
+        // Meanwhile a logout may have begun.
+        guard view === self.view, !isForgetting, let address else { return }
         replaceView()
         trust(address)
         self.view.load(URLRequest(url: url ?? address.url))
