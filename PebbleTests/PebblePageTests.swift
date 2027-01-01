@@ -286,7 +286,7 @@ import WebKit
         let (defaults, name) = testDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = Settings(defaults: defaults)
-        let model = AppModel(settings: settings)
+        let model = AppModel(settings: settings, data: FakeData())
         func problem() async -> AskProblem? {
             do { _ = try await model.ask("x") } catch { return error as? AskProblem }
             return nil

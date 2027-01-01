@@ -5,6 +5,147 @@
 	};
 	objectVersion = 77;
 	objects = {
+		3130FD9CB6E89D8D7E3B540A /* Shared folder */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		C7FD68BEBAB88411EA477495 /* PebbleShare folder */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PebbleShare;
+			sourceTree = "<group>";
+		};
+		EAB279B820B8E7DF3B145441 /* PebbleShare.appex */ = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.app-extension";
+			includeInIndex = 0;
+			path = PebbleShare.appex;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		945EAF1F9E8E06AF7F7F7BFD /* PebbleShare embedded */ = {
+			isa = PBXBuildFile;
+			fileRef = EAB279B820B8E7DF3B145441 /* PebbleShare.appex */;
+			settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); };
+		};
+		B021CB20EBA48E6CD1AFDA7F /* share pkgfile */ = {
+			isa = PBXBuildFile;
+			productRef = 7E1FC817960D4032F95FBD6B /* share PebbleProtocol */;
+		};
+		7E1FC817960D4032F95FBD6B /* share PebbleProtocol */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 286A4BB67CEA62E2EB2842E4 /* pebble-macos */;
+			productName = PebbleProtocol;
+		};
+		57ECC1D776C5E54C7A12FEA5 /* Embed extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				945EAF1F9E8E06AF7F7F7BFD /* PebbleShare embedded */,
+			);
+			name = "Embed extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4FDD86576FE2EFCD35C0C257 /* PebbleShare sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4731042F998AAD46DFD78146 /* PebbleShare frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B021CB20EBA48E6CD1AFDA7F /* share pkgfile */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CDC83179A9D58A2B9C7D8F09 /* PebbleShare resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		43FF521BBC5797BAD40C22F1 /* PebbleShare proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9E727FDD3AEC8274F4668544 /* Project */;
+			proxyType = 1;
+			remoteGlobalIDString = B10F388C35435EC726E83271;
+			remoteInfo = PebbleShare;
+		};
+		7ACE82B00F86A24225A41131 /* PebbleShare dependency */ = {
+			isa = PBXTargetDependency;
+			target = B10F388C35435EC726E83271 /* PebbleShare */;
+			targetProxy = 43FF521BBC5797BAD40C22F1 /* PebbleShare proxy */;
+		};
+		B10F388C35435EC726E83271 /* PebbleShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 004F5ECD0FFC2F4B7F262574 /* PebbleShare configs */;
+			buildPhases = (
+				4FDD86576FE2EFCD35C0C257 /* PebbleShare sources */,
+				4731042F998AAD46DFD78146 /* PebbleShare frameworks */,
+				CDC83179A9D58A2B9C7D8F09 /* PebbleShare resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				3130FD9CB6E89D8D7E3B540A /* Shared folder */,
+				C7FD68BEBAB88411EA477495 /* PebbleShare folder */,
+			);
+			name = PebbleShare;
+			packageProductDependencies = (
+				7E1FC817960D4032F95FBD6B /* share PebbleProtocol */,
+			);
+			productName = PebbleShare;
+			productReference = EAB279B820B8E7DF3B145441 /* PebbleShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		90F1020F1B293F4BE7747A52 /* PebbleShare Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Pebble.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Share-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = pebble;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.rinrin32.pebble.ios.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		4BAB7B9A712ADCBD0F5B63EE /* PebbleShare Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/Pebble.entitlements;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Share-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = pebble;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.rinrin32.pebble.ios.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		004F5ECD0FFC2F4B7F262574 /* PebbleShare configs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				90F1020F1B293F4BE7747A52 /* PebbleShare Debug */,
+				4BAB7B9A712ADCBD0F5B63EE /* PebbleShare Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		B16961D2610315626F9589E1 /* pkgfile */ = {
 			isa = PBXBuildFile;
 			productRef = B40D81D985945B7BB3254488 /* PebbleProtocol */;
@@ -61,6 +202,7 @@
 			isa = PBXGroup;
 			children = (
 				90FB79DECFC156790831B9EF /* Pebble.app */,
+				EAB279B820B8E7DF3B145441 /* PebbleShare.appex */,
 				1F1890AE62F0B6646D26D786 /* PebbleTests.xctest */,
 				2EAD589E9EE015B10C2DC329 /* PebbleUITests.xctest */,
 			);
@@ -71,6 +213,8 @@
 			isa = PBXGroup;
 			children = (
 				8D6386C56A05F7B80B04ED87 /* Pebble folder */,
+				3130FD9CB6E89D8D7E3B540A /* Shared folder */,
+				C7FD68BEBAB88411EA477495 /* PebbleShare folder */,
 				61E8DA5371B4886EC5155742 /* PebbleTests folder */,
 				282BD0AAFC297B291A1563A9 /* PebbleUITests folder */,
 				825A5FE32F935694B832D7E2 /* Pebble.xcconfig */,
@@ -108,13 +252,16 @@
 				AF176FD5C12F45AEB5153FC8 /* Pebble sources */,
 				F925DCFD208E62FA0CE25F3F /* Pebble frameworks */,
 				81B315BEDFB4D03CC8C9D8FD /* Pebble resources */,
+				57ECC1D776C5E54C7A12FEA5 /* Embed extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				7ACE82B00F86A24225A41131 /* PebbleShare dependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				8D6386C56A05F7B80B04ED87 /* Pebble folder */,
+				3130FD9CB6E89D8D7E3B540A /* Shared folder */,
 			);
 			name = Pebble;
 			packageProductDependencies = (
@@ -130,6 +277,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/Pebble.entitlements;
 				INFOPLIST_FILE = Config/Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.rinrin32.pebble.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -153,6 +301,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Config/Pebble.entitlements;
 				INFOPLIST_FILE = Config/Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.rinrin32.pebble.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -438,6 +587,7 @@
 			projectRoot = "";
 			targets = (
 				BB91605D5583181D1013CCAB /* Pebble */,
+				B10F388C35435EC726E83271 /* PebbleShare */,
 				2230711CC26C8E4966F27787 /* PebbleTests */,
 				57750D4FFDD499DE4C31BF8D /* PebbleUITests */,
 			);

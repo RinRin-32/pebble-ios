@@ -83,6 +83,8 @@ const general = { id: "general", label: "General", lead: "", icon: "M4 7h16", re
 const content = { groups: () => [{ title: "", pages: [general] }], find: (id) => (id === "general" ? general : null) };
 const frame = new SettingsFrame(content, { dock: document.createElement("div"), signOut() {} });
 document.getElementById("settings").onclick = () => frame.open();
+// As pebble does. Without it the settings open only once.
+addEventListener("popstate", (e) => frame.onPopState(e.state));
 </script>"""
 FRAME = """<p style="color:#eee">Frame</p><script>
 navigator.mediaDevices.getUserMedia({ audio: true }).then(() => "allowed", (e) => e.name)
@@ -95,6 +97,7 @@ SHARED = {
 }
 
 frames: list[dict] = []
+chats: list[dict] = []  # new chats, as they were sent
 login = str(uuid.uuid4())
 device = None  # the connection of the app
 changed = threading.Condition()
@@ -175,11 +178,19 @@ class Handler(BaseHTTPRequestHandler):
             login = str(uuid.uuid4())  # a new one each time, as pebble does
             cookie = f"{COOKIE}={login}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400"
             self.answer({}, headers=[("Set-Cookie", cookie)])
+        elif self.path == "/v1/api/cluster/workstreams/new":
+            if not self.logged_in():
+                return self.answer({}, 401)
+            chats.append({"type": self.headers["Content-Type"], "body": body.decode("latin-1")})
+            self.answer({"status": "ok", "correlation_id": "c1", "target_node": "n1"})
+        elif self.path == "/fake/chats":
+            self.answer({"chats": chats})
         elif self.path == "/fake/request":
             self.answer(ask(json.loads(body)))
         elif self.path == "/fake/reset":  # every login ends
             login = str(uuid.uuid4())
             frames.clear()
+            chats.clear()
             self.answer({})
         elif self.path == "/fake/drop":
             # With a close code, or as if the network was gone.
