@@ -31,8 +31,12 @@ import XCTest
         let other = Listener()
         store.add(other)
         defer {
+            // Its notice must not reach the page of the next test. Whether it comes is no claim here.
+            other.told = false
+            _ = answered("deleteCookie") { store.delete(cookie, completionHandler: $0) }
+            let end = ContinuousClock.now + .seconds(5)
+            while !other.told, .now < end { self.turn() }
             store.remove(other)
-            store.delete(cookie)
         }
         data.cookies = [try self.cookie(ServerAddress.loginName, "old")]
         let start = ContinuousClock.now
