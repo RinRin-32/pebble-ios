@@ -49,6 +49,9 @@ final class PebblePage: NSObject {
     @ObservationIgnored private var address: ServerAddress?
     @ObservationIgnored private var rules: [ObjectIdentifier: NavigationRules] = [:]
     @ObservationIgnored private var lastLogin: String?
+    /// Whether it was ever read. The first answer is no change.
+    @ObservationIgnored private var isLoginKnown = false
+    @ObservationIgnored private var isLooking = false
     @ObservationIgnored private var isForgetting: Bool
     @ObservationIgnored private let data: any WebData
     @ObservationIgnored private let limit: Limit
@@ -239,7 +242,7 @@ final class PebblePage: NSObject {
         guard !couldNotLogOut else { return false }
         _ = await limit.atMost(.seconds(5), "Removing the data") { [data] in await data.removeAll() }
         await removal.finish(address)
-        lastLogin = nil
+        (lastLogin, isLoginKnown) = (nil, false)
         return true
     }
 
@@ -344,8 +347,11 @@ final class PebblePage: NSObject {
     /// The `Cookie` header for `address`: pebble's login and nothing else.
     func login(for address: ServerAddress) async -> String? {
         let login = await readLogin(for: address)
+        guard address == self.address else { return login }
         // Known from now on, so that a logout is noticed also after a new start.
-        if address == self.address { lastLogin = login }
+        let isNew = isLoginKnown && login != lastLogin && !isForgetting && !couldNotLogOut
+        (lastLogin, isLoginKnown) = (login, true)
+        if isNew { loginChanged() }
         return login
     }
 
@@ -363,8 +369,19 @@ final class PebblePage: NSObject {
         guard let address else { return }
         let login = await readLogin(for: address)
         guard login != lastLogin else { return }
-        lastLogin = login
+        (lastLogin, isLoginKnown) = (login, true)
         loginChanged()
+    }
+
+    /// WebKit tells of no changed cookie any more after a page on the screen made a sound, until the
+    /// app starts again. So the app in front also looks itself, one question at a time.
+    func lookForLogin() {
+        guard !isLooking, !isForgetting, !couldNotLogOut else { return }
+        isLooking = true
+        Task {
+            await readLogin()
+            isLooking = false
+        }
     }
 
     private func isPebble(_ frame: WKFrameInfo) -> Bool {

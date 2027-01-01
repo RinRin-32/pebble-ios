@@ -95,7 +95,7 @@ import XCTest
 
     /// "Read aloud" as pebble does it, with silence to read: the button is busy while the
     /// sound loads. The second player has no button.
-    private static let reading = """
+    static let reading = """
         <body><button class="msg-tts-btn"></button><script>
         window.did = [];
         const sound = () => {

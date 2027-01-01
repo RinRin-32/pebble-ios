@@ -32,6 +32,7 @@ final class AppModel {
     @ObservationIgnored private var visit = 0
     @ObservationIgnored private var lock: (any NSObjectProtocol)?
     @ObservationIgnored private var lockWatch: Timer?
+    @ObservationIgnored private var loginWatch: Timer?
     /// How often the app looked with nothing going on that a lock would end.
     @ObservationIgnored private var quietLooks = 0
     /// Logging out, or going to another address. It can take half a minute.
@@ -273,6 +274,7 @@ final class AppModel {
     func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
+            loginWatch?.invalidate()
             endBackground()
             watchLock()
             guard device.isBusy else { return device.suspend() }
@@ -286,8 +288,21 @@ final class AppModel {
             allowed = look()
             device.resume()
             page.wake()
+            watchLogin()
         default: break
         }
+    }
+
+    /// Pebble logs in and out without loading a page, and WebKit does not always tell.
+    private func watchLogin() {
+        loginWatch?.invalidate()
+        let timer = Timer(timeInterval: phone.lookForLogin, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.page.lookForLogin() }
+        }
+        loginWatch = timer
+        RunLoop.main.add(timer, forMode: .common)
+        page.lookForLogin()
     }
 
     private func leave() {
@@ -353,6 +368,8 @@ struct Allowed: Equatable {
     var noticeTime: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
     /// Seconds until the app looks again whether the phone is locked.
     var lookAgain: TimeInterval = 1
+    /// Seconds until the app in front looks again whether the login has changed.
+    var lookForLogin: TimeInterval = 5
     /// Where iOS tells of the lock.
     var notices = NotificationCenter.default
 }
