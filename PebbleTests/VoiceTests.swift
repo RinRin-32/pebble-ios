@@ -24,13 +24,21 @@ import WebKit
         return try! String(contentsOf: file.standardized, encoding: .utf8)
     }()
 
-    /// Pebble's voice mode, with a server and a sound worklet that do nothing.
+    /// Pebble's voice mode, with a server and sound that do nothing. Real sound opens the Mac's
+    /// loudspeaker: on GitHub's Mac that took minutes, and the page answered nothing meanwhile.
     private static let talking = """
         <body><p>The chat</p><script type="module">\(voice)
         window.did = [];
         window.sounds = [];
-        const Sound = window.AudioContext;
-        window.AudioContext = class extends Sound { constructor() { super(); sounds.push(this); } };
+        window.AudioContext = class extends OfflineAudioContext {
+          ended = false;
+          constructor() { super(1, 1, 48000); sounds.push(this); }
+          get state() { return this.ended ? "closed" : "running"; }
+          createMediaStreamSource() { return this.createGain(); }
+          async resume() {}
+          async suspend() {}
+          async close() { this.ended = true; }
+        };
         AudioWorklet.prototype.addModule = async () => {};
         window.AudioWorkletNode = function (sound) { return Object.assign(sound.createGain(), { port: {} }); };
         window.WebSocket = class {
@@ -139,26 +147,8 @@ import WebKit
     enum Sign: CaseIterable { case told, seen, afterACall }
 
     @Test(.timeLimit(.minutes(1)), arguments: Sign.allCases) func lockingEndsVoiceMode(_ sign: Sign) async throws {
-        let trace = Trace()
-        defer { trace.end() }
-        trace.step("\(sign): voice mode starts")
-        let model = try await model(Self.talking)
+        let model = try await talk()
         let (page, view) = (model.page, model.page.view)
-        func wait(_ step: String, _ waits: () async -> Bool) async throws {
-            trace.step("\(sign): \(step)")
-            try await untilNot {
-                trace.page("asked, microphone \(view.microphoneCaptureState.rawValue)")
-                let state = await run(
-                    page,
-                    "document.visibilityState + ' ' + (window.did || []).join(' ') + ' ' + (window.sounds || []).map((s) => s.state)"
-                )
-                trace.page("\(state ?? "no answer"), microphone \(view.microphoneCaptureState.rawValue)")
-                return await waits()
-            }
-        }
-        try await wait("connected") { await did(page) != "connected" }
-        try await wait("microphone on") { view.microphoneCaptureState != .active }
-        trace.step("\(sign): the sign is given")
         switch sign {
         case .told: lock()
         case .seen:
@@ -170,10 +160,9 @@ import WebKit
                 name: AVAudioSession.interruptionNotification, object: nil,
                 userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue])
         }
-        try await wait("voice mode closed") { await did(page) != "connected disconnected closed" }
-        try await wait("microphone off") { view.microphoneCaptureState != .none }
-        try await wait("sounds closed") { await run(page, "sounds.map((s) => s.state).join(' ')") != "closed closed" }
-        trace.step("\(sign): unlocked")
+        try await untilNot { await did(page) != "connected disconnected closed" }
+        try await untilNot { view.microphoneCaptureState != .none }
+        try await untilNot { await run(page, "sounds.map((s) => s.state).join(' ')") != "closed closed" }
         // Unlocking starts nothing, and the chat is still the same page.
         isUnlocked = true
         model.phaseChanged(.active)
