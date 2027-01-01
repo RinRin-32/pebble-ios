@@ -202,6 +202,15 @@ extension LogoutTests {
         settings.sharing = true
         await model.updateSharedLogin()
         #expect(SharedLogin.read() == shared)
+        // No answer is no logout.
+        let stuck = AppModel(settings: settings, data: data, limit: Limit { _, action in Task { action() } })
+        stuck.page.trust(old)
+        data.answers = 0
+        await stuck.updateSharedLogin()
+        #expect(SharedLogin.read() == shared)
+        // This one is done. It must not save again after the logout below.
+        (stuck.page.loginChanged, stuck.page.loginFound) = ({}, {})
+        data.answerAll()
         // Even if WebKit does not answer.
         data.answers = 0
         let logout = Task { await model.logOut() }

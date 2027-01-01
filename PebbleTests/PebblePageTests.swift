@@ -60,7 +60,7 @@ import WebKit
     }
 
     private func click(_ page: PebblePage) async throws {
-        _ = try await page.view.ask("document.getElementById('pebble-app-settings').click(); 1")
+        try await page.view.act("document.getElementById('pebble-app-settings').click(); 1")
     }
 
     /// Each page kept would keep its web process too.
@@ -120,9 +120,9 @@ import WebKit
             """
         // The list, a page, the list again.
         for step in ["frame.open()", "frame.show('', 1)"] {
-            _ = try await run(page, "\(step); ''")
+            try await page.view.act("\(step); ''")
             #expect(try await run(page, seen) == "1,true,true,true", "\(step)")
-            _ = try await run(page, "frame.show('devices', 2); ''")
+            try await page.view.act("frame.show('devices', 2); ''")
             #expect(try await run(page, seen) == "1,false,false,true", "a page covers the list")
         }
     }
@@ -132,10 +132,10 @@ import WebKit
         let late = Self.html.replacing("window.frame = new", with: "window.begin = () => window.frame = new")
         let page = try await page(late)
         while page.hasMenu { try await pause() }
-        _ = try await run(page, "begin(); ''")
+        try await page.view.act("begin(); ''")
         try await untilButton(page)
         while !page.hasMenu { try await pause() }
-        _ = try await run(page, "frame.open(); ''")
+        try await page.view.act("frame.open(); ''")
         #expect(try await run(page, "String(document.querySelectorAll('.set-box #pebble-app-settings').length)") == "1")
     }
 
@@ -175,7 +175,7 @@ import WebKit
             """
         let page = try await page(html)
         page.view.frame = CGRect(x: 0, y: 0, width: 300, height: 600)
-        _ = try await page.view.ask("window.open('/popup'); 1")
+        try await page.view.act("window.open('/popup'); 1")
         while page.popup == nil { try await pause() }
         let popup = try #require(page.popup).view
         popup.stopLoading()
@@ -209,7 +209,7 @@ import WebKit
             """, baseURL: address.url)
         try await loaded(page.view)
         // Scripts of the app count as a tap. It comes last, so the others would be there too.
-        _ = try await page.view.ask("window.open('https://example.com/tap'); 1")
+        try await page.view.act("window.open('https://example.com/tap'); 1")
         while !opened.contains(where: { $0.path() == "/tap" }) { try await pause() }
         #expect(opened.map { $0.path() } == ["/tap"])
         #expect(page.popup == nil)
@@ -234,7 +234,7 @@ import WebKit
         let preferences = page.view.configuration.preferences
         page.view.loadHTMLString("<p>pebble</p>", baseURL: URL(string: "http://localhost:59999"))
         try await loaded(page.view)
-        _ = try await page.view.ask("window.open('http://localhost:59999/v1/api/mcp/oauth/start'); 1")
+        try await page.view.act("window.open('http://localhost:59999/v1/api/mcp/oauth/start'); 1")
         while !preferences.isFraudulentWebsiteWarningEnabled { try await pause() }
         #expect(page.popup != nil)
         page.popup = nil
@@ -263,7 +263,7 @@ import WebKit
         let page = try await page(Self.shell)
         page.perform(.open(Chat(id: "c'1", node: "n")))
         #expect(try await did(page) == "")
-        _ = try await page.view.ask("start(); 1")
+        try await page.view.act("start(); 1")
         while try await did(page) == "" { try await pause() }
         #expect(try await did(page) == "interactive,c'1,n")
     }
@@ -272,9 +272,9 @@ import WebKit
         let page = try await page(Self.shell)
         page.perform(.voice)
         page.perform(.voice)
-        _ = try await page.view.ask("start(); 1")
+        try await page.view.act("start(); 1")
         while try await did(page) == "" { try await pause() }
-        _ = try await page.view.ask("document.querySelector('.composer-voice-btn').hidden = false; 1")
+        try await page.view.act("document.querySelector('.composer-voice-btn').hidden = false; 1")
         while try await did(page) == "new" { try await pause() }
         #expect(try await did(page) == "new voice")
     }
@@ -288,7 +288,7 @@ import WebKit
             try await pause()
         }
         page.perform(.open(Chat(id: "c", node: "n")))
-        _ = try await page.view.ask(
+        try await page.view.act(
             "document.querySelector('.composer-voice-btn').hidden = false; start(); 1")
         while try await did(page) == "" { try await pause() }
         #expect(try await did(page) == "interactive,c,n")
@@ -301,7 +301,7 @@ import WebKit
         steps.now = "loading the page"
         let page = try await page(Self.shell)
         steps.now = "preparing the page"
-        _ = try await page.view.ask(
+        try await page.view.act(
             """
             start();
             TS_APP.newChat = () => {

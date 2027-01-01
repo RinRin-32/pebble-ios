@@ -33,6 +33,7 @@ import WebKit
         waiting.forEach { $0.resume() }
         waiting = []
     }
+    var isAsked: Bool { !waiting.isEmpty }
     func answerFirst() { waiting.removeFirst().resume() }
     private func answer() async {
         guard answers == 0 else {
@@ -276,6 +277,110 @@ import WebKit
         for task in work { await task.value }
         try await wait { changes == 0 }
         #expect(changes == 1 && model.page.hasLogin)
+    }
+
+    /// A page that knows its login, and a limit that is over when the test says so.
+    @MainActor private final class Slow {
+        final class Time { var isOver = false }
+        let data: FakeData
+        let page: PebblePage
+        let time = Time()
+        var (changes, finds, questions) = (0, 0, 0)
+
+        init(_ cookie: HTTPCookie, _ address: ServerAddress, _ defaults: UserDefaults) {
+            data = FakeData([cookie])
+            let limit = Limit { [time] _, action in if time.isOver { Task { action() } } }
+            page = PebblePage(defaults: defaults, data: data, limit: limit)
+            page.trust(address)
+            page.loginChanged = { [weak self] in self?.changes += 1 }
+            page.loginFound = { [weak self] in self?.finds += 1 }
+            data.asked = { [weak self] in self?.questions += 1 }
+        }
+
+        func cookiesChange() { page.cookiesDidChange(in: page.view.configuration.websiteDataStore.httpCookieStore) }
+        /// WebKit says nothing any more, and every limit is over at once.
+        func getStuck() { (data.answers, time.isOver) = (0, true) }
+        func settle() async throws { for _ in 0..<10 { try await pause() } }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSlowAnswerIsNoLogout() async throws {
+        let slow = Slow(login(), old, defaults)
+        let known = await slow.page.login(for: old)
+        slow.getStuck()
+        slow.cookiesChange()
+        try await slow.settle()
+        #expect(slow.questions == 2 && slow.changes == 0 && slow.page.hasLogin)
+        slow.data.answerAll()
+        try await slow.settle()
+        // Nobody missed it, and nothing is new.
+        #expect(slow.changes == 0 && slow.finds == 0)
+        #expect(await slow.page.login(for: old) == known)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func whoGotNoAnswerHearsOfItOnce() async throws {
+        let slow = Slow(login(), old, defaults)
+        #expect(await slow.page.login(for: old) != nil)
+        slow.getStuck()
+        for _ in 1...3 { #expect(await slow.page.login(for: old) == nil) }
+        #expect(slow.page.hasLogin)
+        slow.data.answerAll()
+        try await slow.settle()
+        // The same login: what is connected with it may stay.
+        #expect(slow.finds == 1 && slow.changes == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aLogoutAfterAnUnansweredReadingIsNoticedOnce(answersLate: Bool) async throws {
+        let slow = Slow(login(), old, defaults)
+        #expect(await slow.page.login(for: old) != nil)
+        slow.getStuck()
+        #expect(await slow.page.login(for: old) == nil)
+        slow.data.cookies = []
+        if answersLate { slow.data.answerAll() }
+        (slow.data.answers, slow.time.isOver) = (.max, false)
+        slow.cookiesChange()
+        try await slow.settle()
+        #expect(slow.changes == 1 && slow.finds == 0 && !slow.page.hasLogin)
+    }
+
+    /// Always answers, but always too late. Who hears of the login asks for it again, as the app does.
+    @Test(.timeLimit(.minutes(1))) func alwaysLateIsNoEndlessChain() async throws {
+        let slow = Slow(login(), old, defaults)
+        slow.getStuck()
+        for _ in 1...3 { #expect(await slow.page.login(for: old) == nil) }
+        var found: [String] = []
+        let again = { [unowned slow] in
+            _ = Task { if let login = await slow.page.login(for: old) { found.append(login) } }
+        }
+        (slow.page.loginChanged, slow.page.loginFound) = (again, again)
+        for _ in 0..<20 {
+            if slow.data.isAsked { slow.data.answerFirst() }
+            try await slow.settle()
+        }
+        #expect(found.count == 1 && slow.questions == 3)
+    }
+
+    enum Leaving: CaseIterable { case logout, newAddress }
+
+    @Test(.timeLimit(.minutes(1)), arguments: Leaving.allCases)
+    func aLateAnswerIsNotUsedAfterLeaving(_ leaving: Leaving) async throws {
+        let slow = Slow(login(), old, defaults)
+        slow.getStuck()
+        #expect(await slow.page.login(for: old) == nil)
+        // Only the old question stays open.
+        (slow.data.answers, slow.time.isOver) = (.max, false)
+        switch leaving {
+        case .logout: #expect(await slow.page.forget())
+        case .newAddress: slow.page.trust(new)
+        }
+        try await slow.settle()
+        slow.changes = 0
+        let asked = slow.questions
+        // As if WebKit had looked before.
+        slow.data.cookies = [login()]
+        slow.data.answerFirst()
+        try await slow.settle()
+        #expect(slow.changes == 0 && slow.finds == 0 && !slow.page.hasLogin && slow.questions == asked)
     }
 
     /// The page may have renewed the login while it ended.

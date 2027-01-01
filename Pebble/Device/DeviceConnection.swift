@@ -65,6 +65,9 @@ final class DeviceConnection {
         connectAgain()
     }
 
+    /// The login is there after all. A connection that is open stays.
+    func loginFound() { if socket == nil { restart() } }
+
     /// Before a logout or a new address. `restart` or a new login opens it again.
     func disconnect() {
         if case .held = state { return }

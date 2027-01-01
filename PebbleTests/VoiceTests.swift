@@ -182,6 +182,11 @@ import XCTest
         }
         return answer
     }
+    /// Does something to the page. Without an answer the test is red: it may not have happened.
+    private func act(_ page: PebblePage, _ script: String, line: Int = #line) {
+        let isDone = answered(script, line: line) { done in page.view.evaluateJavaScript(script) { _, _ in done() } }
+        XCTAssert(isDone, "line \(line) did not happen")
+    }
     private func endVoice(_ page: PebblePage, line: Int = #line) {
         XCTAssert(answered("endVoice", line: line) { page.endVoice($0) })
     }
@@ -299,7 +304,7 @@ import XCTest
     }
 
     private func start(_ kind: String, in page: PebblePage) throws {
-        _ = run(
+        act(
             page,
             """
             window.did = [];
@@ -345,7 +350,7 @@ import XCTest
     func testSoundBesideAPausedOneIsSeen() throws {
         let model = try model(Self.reading)
         try untilNot("page ready") { did(model.page) != "" }
-        _ = run(model.page, "reading.play(); reading.pause(); other.play(); ''")
+        act(model.page, "reading.play(); reading.pause(); other.play(); ''")
         looks = 0
         model.phaseChanged(.background)
         try isSeenAtTheLock(model.page)
@@ -442,11 +447,11 @@ import XCTest
         let page = model.page
         try untilNot("page ready") { did(page) != "" }
         let paused = "[reading, other].map((s) => s.paused).join(' ')"
-        _ = run(page, "load(); other.play(); \(comesLater ? "" : "speak();") ''")
+        act(page, "load(); other.play(); \(comesLater ? "" : "speak();") ''")
         try untilNot("sound on") { run(page, paused) != "\(comesLater) false" }
         watch.lock()
         endVoice(page)
-        if comesLater { _ = run(page, "speak(); ''") }
+        if comesLater { act(page, "speak(); ''") }
         try untilNot("reading stopped") { did(page) != "stopped" }
         XCTAssert(run(page, paused) == "true true")
         XCTAssertFalse(watch.stoodStill(), watch.verdict)
@@ -478,7 +483,7 @@ import XCTest
         endVoice(page)
         XCTAssert(page.waiting == nil)
         // Ready now. What waited looks every 200 ms, so a newer action goes through after it.
-        _ = run(page, "window.TS_SHELL = {}; ''")
+        act(page, "window.TS_SHELL = {}; ''")
         page.perform(.newChat)
         try untilNot("newer action done") { did(page) == "" }
         try untilNot("nothing waits") { page.waiting != nil }

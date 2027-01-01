@@ -78,6 +78,11 @@ final class AppModel {
             device.restart()
             Task { await self.updateSharedLogin() }
         }
+        page.loginFound = { [weak self] in
+            guard let self else { return }
+            device.loginFound()
+            Task { await self.updateSharedLogin() }
+        }
         gate.asked = { [weak self] in self?.mayUse($0) == true }
         // Siri can start the app without opening it. Then nothing is given out.
         device.suspend()
@@ -110,9 +115,11 @@ final class AppModel {
 
     /// The share sheet has the login only while it is switched on and there is one.
     func updateSharedLogin() async {
-        guard settings.sharing, let address = settings.address, let cookie = await page.login(for: address),
-            settings.sharing, address == settings.address
-        else { return SharedLogin.delete() }
+        guard settings.sharing, let address = settings.address else { return SharedLogin.delete() }
+        let cookie = await page.login(for: address)
+        guard settings.sharing, address == settings.address else { return SharedLogin.delete() }
+        // Without an answer it is not known whether there is one: what was there stays.
+        guard let cookie else { return page.missedLogin ? () : SharedLogin.delete() }
         SharedLogin(address: address.url.absoluteString, cookie: cookie).save()
     }
 

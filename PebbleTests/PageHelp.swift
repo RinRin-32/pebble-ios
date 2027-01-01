@@ -69,6 +69,18 @@ extension WKWebView {
         if let problem { throw problem }
         return answer
     }
+
+    /// Does something to the page. Without an answer the test is red: it may not have happened.
+    func act(_ script: String, line: Int = #line) async throws {
+        var problem: (any Error)?
+        let isDone = await answered(script, line: line) { done in
+            evaluateJavaScript(script + "; 1") {
+                problem = $1; done()
+            }
+        }
+        if let problem { throw problem }
+        #expect(isDone, "line \(line) did not happen")
+    }
 }
 
 /// For tests that are not `async`.
