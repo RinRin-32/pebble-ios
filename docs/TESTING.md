@@ -28,7 +28,7 @@ xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTes
 | 5 logs | `logsHoldNoContent` |
 | 6 other people, one occurrence | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `eventsWithOthersSaySo`, `anInvitationFromAMomentAgoCounts`, `onlyTheOneOccurrence` |
 | 7 location | `locationIsOffAtFirst`, `onlyTheAreaUnlessExact`, `notInTheBackground`, `leftMeanwhile`, `theTownIsFoundByTheArea`, `aSlowNameDoesNotHoldThePosition`, `everyUseIsShown`, `placesAreNearAndSorted`, `testLocation` |
-| 8 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `aSavedChangeIsNotReportedAsStopped`, `whatMayBeSavedIsNeverNotDone`, `aSavedChangeIsAnsweredHoweverLong`, `aFailedChangeLeavesNothingBehind`, `aListMayGoAwayAtAnyMoment`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `aQuestionNeverUsesAnOldLogin`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar`, `lockingEndsVoiceMode`, `anotherAppDoesNotEndVoiceMode`, `lockingEndsTheMicrophoneWithoutVoiceMode`, `voiceModeThatStaysGoesWithItsPage`, `lockingForgetsVoiceModeThatWaits`, `lockingStopsReadingAloud` |
+| 8 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `aSavedChangeIsNotReportedAsStopped`, `whatMayBeSavedIsNeverNotDone`, `aSavedChangeIsAnsweredHoweverLong`, `aFailedChangeLeavesNothingBehind`, `aListMayGoAwayAtAnyMoment`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `aQuestionNeverUsesAnOldLogin`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar`, `lockingEndsVoiceMode`, `theMicrophoneGoesOffWhileTheMainQueueStands`, `aFrozenPageGoesWithItsMicrophone`, `withoutVoiceTheAppStopsLooking`, `anotherAppDoesNotEndVoiceMode`, `lockingEndsTheMicrophoneWithoutVoiceMode`, `voiceModeThatStaysGoesWithItsPage`, `lockingForgetsVoiceModeThatWaits`, `lockingStopsReadingAloud` |
 | 9 Siri and shortcuts | `approvalsAreLeftToTheApp`, `onlyKnownCalls`, `askingNeedsAnUnlockedPhone`, `shortcutsNeedTheirSwitchAndALogin`, `aRunningQuestionStops`, `aLockedPhoneAsksNothing`, `aNewerActionReplacesVoiceMode`, `voiceModeDoesNotStartLate`, `aLostAnswerIsNotAskedTwice` |
 | 10 only in front | `connectsOnlyInFront`, `aQuestionFromBehindGetsNothingOfThePhone`, `notInTheBackground` |
 | 11 share sheet | `theShareSheetHasTheLoginOnlyWhileItIsOn`, `aStartAfterALogoutClearsTheShareSheet`, `sharedTextIsNeverInTheMessage`, `aNewAddressMeanwhileGetsNothing`, `cancellingSaysThatPebbleMayHaveIt`, `testShareSheet` |
@@ -41,15 +41,19 @@ The simulator cannot show these. Install the app with your own team in
 1. **Voice mode**: start it, allow the microphone, talk. The reply comes from the
    loudspeaker and does not interrupt itself. Talk over it: it stops.
 2. **Camera** in voice mode, front and back.
-3. **Another app and the lock**: during voice mode, go to the Home Screen: the
-   conversation should go on; note it if it does not. Then lock the phone, with a
-   passcode set: after about 10 seconds the reply stops and the orange dot of the
-   microphone is gone. Note how long it took. Unlock: the chat is there, without voice
-   mode. Once more with pebble in front, and once locking during a call. Let pebble read
-   a message aloud and lock: it stops too. Lock for a minute, then start "Voice mode" with
-   the Action button: it stays on.
-   Start and end voice mode five times in a row and lock during the sixth: the orange dot
-   goes out as before.
+3. **Another app and the lock**. Write down the iOS version: it should be iOS 27, where
+   the simulator sometimes stood still.
+   - During voice mode, go to the Home Screen: the conversation should go on; note it if it
+     does not. Then lock the phone, with a passcode set. Note how long it takes until the
+     reply stops and the orange dot of the microphone is gone. Unlock: the chat is there,
+     without voice mode. Once more with pebble in front.
+   - Start and end voice mode five times. Start it a sixth time, wait until it answers, then
+     lock: within about 15 seconds the orange dot is gone and the voice silent. Do all of
+     this three times.
+   - Start voice mode, take a call, lock, and let the other side hang up while the phone is
+     still locked. Wait 15 seconds: no orange dot and no voice, also after unlocking.
+   - Let pebble read a message aloud and lock: it stops too.
+   - Lock for a minute, then start "Voice mode" with the Action button: it stays on.
 4. **A call** during voice mode, answered and declined. Afterwards it hears and
    speaks again.
 5. **Photos and files**: attach one from the library, one from the camera, a PDF.

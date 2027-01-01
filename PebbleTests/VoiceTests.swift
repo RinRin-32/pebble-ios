@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 import WebKit
@@ -14,6 +15,8 @@ import WebKit
     private var looks = 0
     private var timesAsked = 0
     private var shown: WKWebView?
+    /// Of this test alone: another suite must not get its lock.
+    private let notices = NotificationCenter()
     private let watch = Watch()
 
     isolated deinit {
@@ -105,7 +108,7 @@ import WebKit
             timeBehind: { [weak self] _ in
                 self?.timesAsked += 1
                 return .invalid
-            }, second: { try? await pause() })
+            }, lookAgain: 0.015, notices: notices)
         let model = AppModel(settings: settings, phone: phone)
         settings.use(address)
         model.page.trust(address)
@@ -140,10 +143,24 @@ import WebKit
         try? await page.view.evaluateJavaScript(script) as? String
     }
 
-    private func lock() {
+    private func lock(_ sign: Sign, _ model: AppModel) {
+        watch.lock()
+        if sign == .seen { model.phaseChanged(.background) }
         isUnlocked = false
-        NotificationCenter.default.post(
-            name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+        switch sign {
+        case .told: notices.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+        case .seen: break
+        case .afterACall:
+            NotificationCenter.default.post(
+                name: AVAudioSession.interruptionNotification, object: nil,
+                userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue])
+        }
+    }
+
+    /// Holds the main queue, as seen in CI: the run loop goes on, but no task and nothing sent to the queue.
+    private func holdTheQueue(while waits: () -> Bool) {
+        let end = ContinuousClock.now + .seconds(8)
+        while waits(), .now < end { RunLoop.main.run(mode: .default, before: .now + 0.05) }
     }
 
     enum Sign: CaseIterable { case told, seen, afterACall }
@@ -151,20 +168,12 @@ import WebKit
     @Test(.timeLimit(.minutes(1)), arguments: Sign.allCases) func lockingEndsVoiceMode(_ sign: Sign) async throws {
         let model = try await talk()
         let (page, view) = (model.page, model.page.view)
-        watch.lock()
-        switch sign {
-        case .told: lock()
-        case .seen:
-            model.phaseChanged(.background)
-            isUnlocked = false
-        case .afterACall:
-            isUnlocked = false
-            NotificationCenter.default.post(
-                name: AVAudioSession.interruptionNotification, object: nil,
-                userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.ended.rawValue])
-        }
-        try await untilNot { await did(page) != "connected disconnected closed" }
+        let start = ContinuousClock.now
+        lock(sign, model)
         try await untilNot { view.microphoneCaptureState != .none }
+        // WebKit itself tells of it after 3 s.
+        #expect(.now - start < .seconds(5))
+        try await untilNot { await did(page) != "connected disconnected closed" }
         try await untilNot { await run(page, "sounds.map((s) => s.state).join(' ')") != "closed closed" }
         // Without this iOS can stop the app before the page is done.
         #expect(timesAsked == 1)
@@ -177,22 +186,48 @@ import WebKit
         #expect(!watch.stoodStill(), "\(watch.verdict)")
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: Sign.allCases)
+    func theMicrophoneGoesOffWhileTheMainQueueStands(_ sign: Sign) async throws {
+        let model = try await talk()
+        let view = model.page.view
+        lock(sign, model)
+        holdTheQueue { view.microphoneCaptureState != .none }
+        #expect(view.microphoneCaptureState == .none)
+        // It was voice mode that ended, not the page.
+        try await untilNot { await did(model.page) != "connected disconnected closed" }
+        #expect(model.page.view === view)
+    }
+
+    /// Nothing looks for the lock any more when nothing is recorded, spoken or asked.
+    @Test(.timeLimit(.minutes(1))) func withoutVoiceTheAppStopsLooking() async throws {
+        let model = try await model("<p>The chat</p>")
+        model.phaseChanged(.background)
+        try await untilNot { looks == 0 }
+        try await untilNot {
+            let before = looks
+            for _ in 0..<20 { try? await pause() }
+            return looks != before
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func anotherAppDoesNotEndVoiceMode() async throws {
         let model = try await talk()
+        watch.lock()
         model.phaseChanged(.background)
         looks = 0
-        try await untilNot { looks < 20 }
+        try await untilNot { looks < 100 }
         #expect(await did(model.page) == "connected")
         model.phaseChanged(.active)
         #expect(await did(model.page) == "connected")
         #expect(model.page.view.microphoneCaptureState == .active)
+        #expect(!watch.stoodStill(), "\(watch.verdict)")
     }
 
     @Test(.timeLimit(.minutes(1))) func lockingEndsTheMicrophoneWithoutVoiceMode() async throws {
         let model = try await talk(Self.dictating)
         let view = model.page.view
         watch.lock()
-        await model.page.endVoice()
+        await model.page.endedVoice()
         // WebKit tells of it a moment later.
         try await untilNot { view.microphoneCaptureState != .none }
         #expect(model.page.view === view)
@@ -203,28 +238,34 @@ import WebKit
         let model = try await talk(Self.stuck)
         let view = model.page.view
         watch.lock()
-        await model.page.endVoice()
+        await model.page.endedVoice()
         #expect(model.page.view !== view)
         // Without its document the old page has no sound and sends nothing.
-        #expect(try await view.evaluateJavaScript("typeof did") as? String == "undefined")
+        try await untilNot { (try? await view.evaluateJavaScript("typeof did")) as? String != "undefined" }
         #expect(!watch.stoodStill(), "\(watch.verdict)")
     }
 
-    /// A page whose script never ends answers nothing, also not that its sound is paused.
-    @Test(.timeLimit(.minutes(1))) func aFrozenPageIsReplacedAndGoes() async throws {
+    /// A page whose script never ends answers nothing, also not that its microphone is off. On
+    /// the screen as in the app, which does not change behind the lock.
+    @Test(.timeLimit(.minutes(1))) func aFrozenPageGoesWithItsMicrophone() async throws {
         let model = try await talk(Self.dictating)
         weak let frozen = model.page.view
+        let window = try #require(model.page.view.window)
+        shown = nil
+        let screen = UIHostingController(rootView: WebView(view: model.page.view))
+        window.addSubview(screen.view)
+        defer { screen.view.removeFromSuperview() }
+        screen.view.frame = window.bounds
+        screen.view.layoutIfNeeded()
+        try await untilNot { frozen?.isDescendant(of: screen.view) != true }
         let computing = FrozenPage(model.page.view)
         defer { computing.end() }
         let start = ContinuousClock.now
-        watch.lock()
-        await model.page.endVoice()
-        #expect(.now - start < .seconds(20))
-        shown?.removeFromSuperview()
-        shown = nil
-        // Nothing that still waits for its answer keeps it, so its microphone goes with it.
-        try await untilNot { frozen != nil && .now - start < .seconds(30) }
+        lock(.told, model)
+        holdTheQueue { model.page.view === frozen }
+        try await untilNot { frozen != nil && .now - start < .seconds(5) }
         #expect(frozen == nil)
+        #expect(.now - start < .seconds(5))
         #expect(!watch.stoodStill(besidesThePage: true), "\(watch.verdict)")
     }
 
@@ -238,7 +279,7 @@ import WebKit
         _ = await run(page, "load(); other.play(); \(comesLater ? "" : "speak();") ''")
         try await untilNot { await run(page, paused) != "\(comesLater) false" }
         watch.lock()
-        await page.endVoice()
+        await page.endedVoice()
         if comesLater { _ = await run(page, "speak(); ''") }
         try await untilNot { await did(page) != "stopped" }
         #expect(await run(page, paused) == "true true")
@@ -263,7 +304,7 @@ import WebKit
             guard inThePage else { return false }; return await run(page, "String(window.pebbleAppAction)") != "1"
         }
         watch.lock()
-        await page.endVoice()
+        await page.endedVoice()
         #expect(page.waiting == nil)
         // Ready now. What waited looks every 200 ms, so a newer action goes through after it.
         _ = await run(page, "window.TS_SHELL = {}; ''")
@@ -272,5 +313,11 @@ import WebKit
         try await untilNot { page.waiting != nil }
         #expect(await did(page) == "new")
         #expect(!watch.stoodStill(), "\(watch.verdict)")
+    }
+}
+
+extension PebblePage {
+    fileprivate func endedVoice() async {
+        await withCheckedContinuation { ended in endVoice { ended.resume() } }
     }
 }

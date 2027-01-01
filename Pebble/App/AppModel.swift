@@ -31,7 +31,9 @@ final class AppModel {
     /// what began before must not go on.
     @ObservationIgnored private var visit = 0
     @ObservationIgnored private var lock: (any NSObjectProtocol)?
-    @ObservationIgnored private var lockWatch: Task<Void, Never>?
+    @ObservationIgnored private var lockWatch: Timer?
+    /// How often the app looked with nothing going on that a lock would end.
+    @ObservationIgnored private var quietLooks = 0
     /// Logging out, or going to another address. It can take half a minute.
     private(set) var isLeaving = false
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
@@ -79,9 +81,12 @@ final class AppModel {
         // Siri can start the app without opening it. Then nothing is given out.
         device.suspend()
         settings.shortcutsOff = { [weak self] in self?.stopQuestions(.switchedOff) }
-        lock = NotificationCenter.default.addObserver(
-            forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.locked() } }
+        lock = phone.notices.addObserver(
+            forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            guard Thread.isMainThread else { return onMainLoop { self?.locked() } }
+            MainActor.assumeIsolated { self?.locked() }
+        }
         page.isLocked = { !phone.isUnlocked() }
         page.endedLocked = { [weak self] in self?.locked() }
         settings.accessReduced = { [weak self] in self?.device.accessReduced() }
@@ -178,31 +183,41 @@ final class AppModel {
         questions.forEach { $0.stop(problem) }
     }
 
+    /// The microphone first. No task and nothing sent to the main queue: both can stand still.
     private func locked() {
-        lockWatch?.cancel()
-        stopQuestions(.locked)
-        // Without the microphone iOS would stop the app before the page is done.
-        var time = UIBackgroundTaskIdentifier.invalid
+        var (time, isDone) = (UIBackgroundTaskIdentifier.invalid, false)
         let end = {
+            isDone = true
             UIApplication.shared.endBackgroundTask(time)
             time = .invalid
         }
+        page.endVoice(end)
+        lockWatch?.invalidate()
+        stopQuestions(.locked)
+        // Without the microphone iOS would stop the app before the page is done.
         time = phone.timeBehind { MainActor.assumeIsolated(end) }
-        Task {
-            await page.endVoice()
-            end()
-        }
+        if isDone { end() }
     }
 
     /// iOS does not always tell of the lock, so the app also looks while it is behind.
     private func watchLock() {
-        lockWatch?.cancel()
-        lockWatch = Task { [phone, weak self] in
-            while !Task.isCancelled {
-                guard phone.isUnlocked() else { return self?.locked() ?? () }
-                await phone.second()
-            }
+        lockWatch?.invalidate()
+        quietLooks = 0
+        let timer = Timer(timeInterval: phone.lookAgain, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.lookForLock() }
         }
+        lockWatch = timer
+        RunLoop.main.add(timer, forMode: .common)
+        lookForLock()
+    }
+
+    /// Until the lock, or until nothing was recorded, spoken or asked for a while.
+    private func lookForLock() {
+        guard phone.isUnlocked() else { return locked() }
+        quietLooks = questions.isEmpty && !page.isRecording ? quietLooks + 1 : 0
+        if quietLooks > 30 { lockWatch?.invalidate() }
+        page.ifPlaying { [weak self] in self?.quietLooks = 0 }
     }
 
     private var isOpen: Bool { phone.state() != .background }
@@ -257,7 +272,7 @@ final class AppModel {
             }
         case .active:
             endBackground()
-            lockWatch?.cancel()
+            lockWatch?.invalidate()
             allowed = look()
             device.resume()
             page.wake()
@@ -326,8 +341,10 @@ struct Allowed: Equatable {
     }
     /// How long a notice stays.
     var noticeTime: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
-    /// How long to wait before looking again.
-    var second: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(1)) }
+    /// Seconds until the app looks again whether the phone is locked.
+    var lookAgain: TimeInterval = 1
+    /// Where iOS tells of the lock.
+    var notices = NotificationCenter.default
 }
 
 extension DeviceError {
