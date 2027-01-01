@@ -30,10 +30,10 @@ xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTes
 - The voice tests are XCTest and not `async`: they turn the main run loop themselves. In CI on iOS 27
   `async` ones stood still, also after the page had answered. `RESUMED BUT NOT RUN` says that the
   answer came and Swift did not run the waiting task again; `NEITHER ANSWER NOR TIMER` that nothing came.
-- Before the first test that needs WebKit, `WebKitStart` waits once (`BeforeAllTests`), up to 90 s, until WebKit takes a
-  cookie, tells of it and deletes it. The app has no part in that. On GitHub's busy Mac this took 50 s.
-  `WebKit is up after …` says how long it took, `WEBKIT DID NOT START` is red. All limits after it are
-  the same as without it.
+- Before the first test that needs WebKit, `WebKitStart` waits once (`BeforeAllTests`), up to 90 s, until a
+  page is there and WebKit takes a cookie, tells of it and deletes it. The app has no part in that. On
+  GitHub's busy Mac this took 50 s. It is no test itself: `WebKit is up after …` says how long it took,
+  and after `WEBKIT DID NOT START` the tests go on, with the same limits as without it.
 - After a page on the screen made a sound, WebKit tells of no changed cookie until the app starts again
   (iOS 26.4, also without our app). The app in front therefore looks for the login itself, every 5 s.
   `CookieListenerTests` needs WebKit's notices, so it runs before every test with sound, by its name.

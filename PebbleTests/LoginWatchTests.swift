@@ -7,7 +7,7 @@ import XCTest
 /// changed cookie until the app starts again (iOS 26.4, also without our app). So this has to run
 /// before every test with sound. XCTest goes by the name of the class, and this one is the first.
 @MainActor final class CookieListenerTests: XCTestCase {
-    override nonisolated func setUpWithError() throws { try MainActor.assumeIsolated { try WebKitStart.wait() } }
+    override nonisolated func setUpWithError() throws { MainActor.assumeIsolated { WebKitStart.wait() } }
 
     private final class Listener: NSObject, WKHTTPCookieStoreObserver {
         var told = false
@@ -58,7 +58,7 @@ import XCTest
 
 /// The app looks for the login itself, because WebKit does not always tell.
 @MainActor final class LoginWatchTests: XCTestCase {
-    override nonisolated func setUpWithError() throws { try MainActor.assumeIsolated { try WebKitStart.wait() } }
+    override nonisolated func setUpWithError() throws { MainActor.assumeIsolated { WebKitStart.wait() } }
 
     private var changes = 0
     private let address = try! ServerAddress("http://localhost:59999")
