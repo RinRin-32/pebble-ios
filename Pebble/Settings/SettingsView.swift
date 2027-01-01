@@ -390,8 +390,7 @@ private struct LocationSettings: View {
                 }
             } footer: {
                 Text(
-                    "Without “Exact position” pebble learns only the area. "
-                        + "What it learns stays in the chat, for everyone who can read it. You see each use. "
+                    "What pebble learns stays in the chat, for everyone who can read it. You see each use. "
                         + "Apple is asked for places and for the name of the town.")
             }
         }
@@ -449,7 +448,8 @@ private struct SharingSettings: View {
                 .onChange(of: settings.sharing) { model.sharingChanged() }
             } footer: {
                 Text(
-                    "For pages, text, pictures and files from other apps. For this, your login is also kept in the keychain of this device. "
+                    "For pages, text, pictures and files from other apps. "
+                        + "For this, your login is also kept in the keychain of this device. "
                         + "Pictures are sent smaller and without their place.")
             }
         }
