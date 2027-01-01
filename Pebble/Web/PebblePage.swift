@@ -247,8 +247,12 @@ final class PebblePage: NSObject {
         }
     }
 
+    nonisolated private static let trace = Logger(subsystem: "io.github.rinrin32.pebble.ios", category: "trace")
+
     /// The phone was locked: nothing is recorded or spoken any more. The chat stays as it is.
     func endVoice() async {
+        Self.trace.error("TRACE endVoice begins")
+        defer { Self.trace.error("TRACE endVoice ended") }
         if waiting == .voice {
             waiting = nil
             // Also when it already waits in the page.
@@ -260,11 +264,14 @@ final class PebblePage: NSObject {
             // An error means that the page went away, and voice mode with it.
             _ = try? await view.callAsyncJavaScript(
                 Self.endVoiceScript, arguments: ["number": number], in: nil, contentWorld: .page)
+            Self.trace.error("TRACE the script answered")
         }
         await endCapture(view)
+        Self.trace.error("TRACE capture ended")
         // Anything else that plays, also if pebble's buttons have changed.
         await view.pauseAllMediaPlayback()
         await popup?.view.pauseAllMediaPlayback()
+        Self.trace.error("TRACE media paused")
         // A page that hangs, or a newer pebble with another button: the chat opens again without it.
         guard await !ended, wasOn, !isForgetting else { return }
         let url = view.url
@@ -289,6 +296,7 @@ final class PebblePage: NSObject {
     @objc nonisolated private func interrupted(_ note: Notification) {
         let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
         guard type == AVAudioSession.InterruptionType.ended.rawValue else { return }
+        Self.trace.error("TRACE a call ended")
         Task { @MainActor in if isLocked() { await endVoice() } else { wake() } }
     }
 
