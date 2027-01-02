@@ -53,9 +53,9 @@ final class Pause: Sendable {
     }
 
     func finish() {
-        let done = state.withLock {
-            defer { $0 = State(isOver: true) }
-            return $0.done
+        let done = state.withLock { state in
+            defer { state = State(isOver: true) }
+            return state.done
         }
         done?()
     }
