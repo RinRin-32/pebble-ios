@@ -177,6 +177,15 @@ import XCTest
     func testALogoutAfterASoundIsNoticed() throws {
         let store = WKWebsiteDataStore.default().httpCookieStore
         let login = try cookie(ServerAddress.loginName, UUID().uuidString)
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+        let window = try XCTUnwrap(windows.first)
+        // Without any page iOS gives WebKit's network process only time that is left over. On GitHub's
+        // busy Mac it then answered nothing for 5 s.
+        let first = WKWebView()
+        window.addSubview(first)
+        defer { first.removeFromSuperview() }
+        first.loadHTMLString("<p>first</p>", baseURL: nil)
+        until("a page is there") { !first.isLoading }
         // The app's own tests leave a login in the simulator.
         XCTAssert(
             answered("delete old logins") { done in
@@ -194,8 +203,7 @@ import XCTest
             })
         let model = model(WebKitData())
         let view = model.page.view
-        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
-        try XCTUnwrap(windows.first).addSubview(view)
+        window.addSubview(view)
         defer {
             view.removeFromSuperview()
             SharedLogin.delete()
