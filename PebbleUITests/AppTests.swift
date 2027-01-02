@@ -112,7 +112,7 @@ final class AppTests: XCTestCase {
         // Calendar: off, then on with one calendar, first for reading only.
         openSettings()
         show("Calendar and reminders")
-        let calendar = app.switches["Let pebble see your calendar"]
+        let calendar = toggle("Let pebble see your calendar")
         XCTAssert(calendar.waitForExistence(timeout: 5))
         XCTAssertEqual(calendar.value as? String, "0")
         calendar.flip()
@@ -122,7 +122,7 @@ final class AppTests: XCTestCase {
 
         var lists = try await ask("calendar_list")
         XCTAssertEqual(data(lists)["calendars"] as? [[String: String]], [], "nothing is picked yet")
-        app.switches["Calendar"].flip()  // the simulator's own
+        toggle("Calendar").flip()  // the simulator's own
         lists = try await ask("calendar_list")
         let found = try XCTUnwrap(data(lists)["calendars"] as? [[String: Any]])
         XCTAssertEqual(found.count, 1)
@@ -134,7 +134,7 @@ final class AppTests: XCTestCase {
         var answer = try await ask("calendar_create", event)
         XCTAssertEqual(code(answer), "denied")
         app.swipeUp()
-        app.switches["Let pebble make changes"].flip()
+        toggle("Let pebble make changes").flip()
         answer = try await ask("calendar_create", event)
         var made = try XCTUnwrap(data(answer)["event"] as? [String: Any], "\(answer)")
 
@@ -193,11 +193,11 @@ final class AppTests: XCTestCase {
         logIn()
         openSettings()
         show("Calendar and reminders")
-        let reminders = app.switches["Let pebble see your reminders"]
+        let reminders = toggle("Let pebble see your reminders")
         XCTAssert(reminders.waitForExistence(timeout: 5))
         reminders.flip()
         allow("Allow")
-        let own = app.switches["Reminders"]  // the simulator's own
+        let own = toggle("Reminders")  // the simulator's own
         XCTAssert(own.waitForExistence(timeout: 10))
         own.flip()
 
@@ -231,7 +231,7 @@ final class AppTests: XCTestCase {
         // Still on from an earlier run in the same simulator.
         openSettings()
         show("Share sheet")
-        let sharing = app.switches["Let the share sheet send to pebble"]
+        let sharing = toggle("Let the share sheet send to pebble")
         if sharing.value as? String == "1" { sharing.flip() }
         closeSettings()
         try share(expecting: "Open pebble, log in, and switch on “Share sheet” in App settings.")
@@ -283,11 +283,11 @@ final class AppTests: XCTestCase {
         logIn()
         openSettings()
         show("Location")
-        let location = app.switches["Let pebble use your location"]
+        let location = toggle("Let pebble use your location")
         XCTAssert(location.waitForExistence(timeout: 5))
         location.flip()
         allow("Allow While Using App")
-        let exact = app.switches["Exact position"]
+        let exact = toggle("Exact position")
         XCTAssert(exact.waitForExistence(timeout: 10))
         var answer = try await ask("location_get")
         // iOS makes it rough as well, by some kilometres.
@@ -407,7 +407,7 @@ final class AppTests: XCTestCase {
             XCTAssertFalse(app.buttons["Reload pebble"].isEnabled)
             app.navigationBars["General"].swipeDown(velocity: .fast)
             show("Location")
-            XCTAssertEqual(app.switches["Let pebble use your location"].value as? String, "1")
+            XCTAssertEqual(toggle("Let pebble use your location").value as? String, "1")
             show("General")
             XCTAssertEqual(address.value as? String, new, "kept")
             back.tap()
@@ -422,7 +422,7 @@ final class AppTests: XCTestCase {
         show("General")
         XCTAssertEqual(address.value as? String, new)
         show("Location")
-        XCTAssertEqual(app.switches["Let pebble use your location"].value as? String, "0", "off for another pebble")
+        XCTAssertEqual(toggle("Let pebble use your location").value as? String, "0", "off for another pebble")
     }
 
     // MARK: Helpers
@@ -491,6 +491,11 @@ final class AppTests: XCTestCase {
 
     /// The button of iOS that leads back to the list of the settings.
     private var back: XCUIElement { app.navigationBars.buttons["Settings"] }
+
+    /// By its whole name: VoiceOver reads the line below the title as a hint, not as part of the name.
+    private func toggle(_ title: String) -> XCUIElement {
+        app.switches.matching(NSPredicate(format: "label == %@", title)).firstMatch
+    }
 
     /// One part of the settings, with the settings open.
     private func show(_ section: String) {
