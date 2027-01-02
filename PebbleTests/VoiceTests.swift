@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import OSLog
 import SwiftUI
 import UIKit
 import WebKit
@@ -222,6 +223,119 @@ import XCTest
     }
 
     private enum Sign { case told, seen, afterACall }
+
+    // MARK: Throwaway: what ends the capture of a frozen page?
+
+    private func mark(_ text: String, _ pid: pid_t) {
+        let alive = pid > 1 && kill(pid, 0) == 0
+        Logger(subsystem: "io.github.rinrin32.pebble.ios", category: "diag").error(
+            "DIAG \(text, privacy: .public) · frozen process \(pid) \(alive ? "lives" : "gone", privacy: .public)")
+        note("DIAG \(text) · frozen process \(pid) \(alive ? "lives" : "gone")")
+    }
+    private func wait(_ seconds: Double) {
+        let end = ContinuousClock.now + .seconds(seconds)
+        while .now < end { turn(for: 0.05) }
+    }
+    /// A talking page on the screen, frozen for 100 s.
+    private func frozen() throws -> (AppModel, pid_t) {
+        try autoreleasepool {
+            let model = try talk(Self.dictating)
+            let view = model.page.view
+            shown = nil
+            let pid = (view.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
+            wait(1)
+            view.evaluateJavaScript(
+                "const end = Date.now() + 100000; while (Date.now() < end) {}; 1", completionHandler: nil)
+            wait(1)
+            return (model, pid)
+        }
+    }
+    private func watchProcess(_ pid: pid_t, for seconds: Int) {
+        let start = ContinuousClock.now
+        while .now - start < .seconds(seconds) {
+            wait(0.1)
+            if kill(pid, 0) != 0 { return mark("process ended after \((.now - start) / .seconds(1)) s", pid) }
+        }
+        mark("process still there after \(seconds) s", pid)
+    }
+
+    func testDiagA_letGoAsTheApp() throws {
+        let (model, pid) = try frozen()
+        mark("A lock", pid)
+        autoreleasepool { lock(.told, model) }
+        watchProcess(pid, for: 40)
+        kill(pid, SIGKILL)
+        wait(1)
+        _ = model
+    }
+
+    func testDiagB_callsOnTheFrozenPage() throws {
+        let (model, pid) = try frozen()
+        let view = model.page.view
+        let steps: [(String, () -> Void)] = [
+            ("mic none", { view.setMicrophoneCaptureState(.none) }),
+            ("suspend all playback", { view.setAllMediaPlaybackSuspended(true) }),
+            ("close presentations, pause", { view.closeAllMediaPresentations {}; view.pauseAllMediaPlayback() }),
+            ("reload", { view.reload() }),
+            ("stop, empty page", { view.stopLoading(); view.loadHTMLString("", baseURL: nil) }),
+            ("other site", { view.load(URLRequest(url: URL(string: "http://127.0.0.1:59998")!)) }),
+            ("off the screen", { view.removeFromSuperview() }),
+            ("scheduling suspend", { view.configuration.preferences.inactiveSchedulingPolicy = .suspend }),
+            ("app input muted", { try? AVAudioApplication.shared.setInputMuted(true) }),
+            (
+                "app session playback on",
+                {
+                    try? AVAudioSession.sharedInstance().setCategory(.playback)
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                }
+            ),
+            ("app session off", { try? AVAudioSession.sharedInstance().setActive(false) }),
+        ]
+        for (name, act) in steps {
+            mark("B \(name)", pid)
+            act()
+            wait(3)
+        }
+        mark("B end", pid)
+        kill(pid, SIGKILL)
+        wait(1)
+        _ = model
+    }
+
+    /// After letting go: another capture that ends properly, the website data, the audio session.
+    func testDiagC_afterLettingGo() throws {
+        let (model, pid) = try frozen()
+        mark("C lock", pid)
+        autoreleasepool { lock(.told, model) }
+        wait(4)
+        mark("C second page records", pid)
+        let other = try autoreleasepool { try talk(Self.dictating) }
+        wait(1)
+        mark("C second page: mic none", pid)
+        other.page.view.setMicrophoneCaptureState(.none)
+        wait(2)
+        mark("C remove website data", pid)
+        WKWebsiteDataStore.default().removeData(
+            ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
+        wait(3)
+        mark("C end", pid)
+        kill(pid, SIGKILL)
+        wait(1)
+        _ = (model, other)
+    }
+
+    /// To compare: a page that answers.
+    func testDiagD_healthyPage() throws {
+        let model = try autoreleasepool { try talk(Self.dictating) }
+        shown = nil
+        let pid = (model.page.view.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
+        wait(1)
+        mark("D lock", pid)
+        autoreleasepool { lock(.told, model) }
+        wait(4)
+        mark("D end", pid)
+        _ = model
+    }
 
     func testLockingEndsVoiceModeTold() throws { try lockingEndsVoiceMode(.told) }
     func testLockingEndsVoiceModeSeen() throws { try lockingEndsVoiceMode(.seen) }

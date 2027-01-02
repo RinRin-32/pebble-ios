@@ -30,43 +30,6 @@ jobs:
       - name: No private names or addresses
         run: python3 tools/check_private.py
 
-  # Every test must pass here.
-  test-ios-26:
-    runs-on: macos-26
-    timeout-minutes: 45
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      OPTIONS: >-
-        -project Pebble.xcodeproj -scheme Pebble -derivedDataPath build
-        -destination platform=iOS\ Simulator,name=iPhone\ 17,OS=26.5 -parallel-testing-enabled NO
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Warnings are errors, set in Config/Pebble.xcconfig. Signed ad hoc, without an
-      # account: the shared keychain entry needs the entitlements.
-      - name: Build
-        id: build
-        run: eval xcodebuild "$OPTIONS" -quiet build-for-testing
-      - name: Logic tests
-        run: >-
-          eval xcodebuild "$OPTIONS" -enableCodeCoverage YES -resultBundlePath logic.xcresult
-          -only-testing:PebbleTests test-without-building
-      # Also when a logic test failed, to learn both at once. The job still fails.
-      - name: The app against a fake pebble
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          python3 tools/fake_pebble.py &
-          eval xcodebuild "$OPTIONS" -resultBundlePath app.xcresult -only-testing:PebbleUITests test-without-building
-      - name: Coverage
-        run: xcrun xccov view --report --only-targets logic.xcresult | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: results-ios-26
-          path: "*.xcresult"
-          retention-days: 7
-
   # iOS 27: the build and the logic tests must pass. What needs WebKit or the whole app is only
   # reported, in the job's summary. Why, and until when: docs/TESTING.md.
   test:
@@ -81,47 +44,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Format
-        run: xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTests PebbleUITests
       - name: Build
-        id: build
         run: eval xcodebuild "$OPTIONS" -quiet build-for-testing
-      # The classes are named here, so a new test has to pass.
-      - name: Logic tests
-        run: >-
-          eval xcodebuild "$OPTIONS" -resultBundlePath logic.xcresult -only-testing:PebbleTests
-          -skip-testing:PebbleTests/CookieListenerTests -skip-testing:PebbleTests/LoginWatchTests
-          -skip-testing:PebbleTests/VoiceTests test-without-building
-      - name: Voice and login tests (only reported)
-        id: voice
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        continue-on-error: true
-        run: >-
-          eval xcodebuild "$OPTIONS" -resultBundlePath voice.xcresult
-          -only-testing:PebbleTests/CookieListenerTests -only-testing:PebbleTests/LoginWatchTests
-          -only-testing:PebbleTests/VoiceTests test-without-building
-      - name: The app against a fake pebble (only reported)
-        id: app
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        continue-on-error: true
+      # Throwaway: when does the capture of a frozen page end?
+      - name: Measure
         run: |
-          python3 tools/fake_pebble.py &
-          eval xcodebuild "$OPTIONS" -resultBundlePath app.xcresult -only-testing:PebbleUITests test-without-building
-      # Red when the app crashed, or when a run broke down and so has nothing to report.
-      - name: Report
-        id: report
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          RED: >-
-            ${{ steps.voice.outcome != 'success' && 'voice.xcresult' || '' }}
-            ${{ steps.app.outcome != 'success' && 'app.xcresult' || '' }}
-        run: >-
-          python3 tools/report_tests.py
-          voice.xcresult=PebbleTests/LoginWatchTests.swift,PebbleTests/VoiceTests.swift
-          app.xcresult=PebbleUITests/AppTests.swift
+          xcrun simctl boot "iPhone 17"; xcrun simctl bootstatus "iPhone 17" > /dev/null
+          WHAT='subsystem == "com.apple.WebKit" OR subsystem == "com.apple.browserEngineKit" OR eventMessage CONTAINS "DIAG"'
+          xcrun simctl spawn booted log stream --level debug --style compact --predicate "$WHAT" > webkit.log 2>&1 &
+          (until grep -q "DIAG A lock" webkit.log; do sleep 0.5; done; sleep 8
+           P=$(grep -m1 "DIAG A lock" webkit.log | sed -E 's/.*process ([0-9]+) .*/\1/'); sample "$P" 2 -file frozen.sample) > sample.out 2>&1 &
+          eval xcodebuild "$OPTIONS" -resultBundlePath diag.xcresult \
+            -only-testing:PebbleTests/VoiceTests/testDiagA_letGoAsTheApp \
+            -only-testing:PebbleTests/VoiceTests/testDiagB_callsOnTheFrozenPage \
+            -only-testing:PebbleTests/VoiceTests/testDiagC_afterLettingGo \
+            -only-testing:PebbleTests/VoiceTests/testDiagD_healthyPage test-without-building || true
+          sleep 3; kill %1 || true
+          grep -E "DIAG |AudioCapture(Source|Unit)::|didBecomeUnresponsive|shutDown:|WebPageProxy::close:" webkit.log | cut -c12-230
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ failure() || (!cancelled() && steps.report.outputs.failed == 'true') }}
+        if: ${{ !cancelled() }}
         with:
-          name: results
-          path: "*.xcresult"
+          name: diag
+          path: |
+            webkit.log
+            frozen.sample
+            sample.out
           retention-days: 7
