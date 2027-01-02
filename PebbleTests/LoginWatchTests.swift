@@ -87,11 +87,12 @@ import XCTest
         XCTAssert(isSo(), what, line: line)
     }
 
-    /// WebKit says nothing here.
+    /// WebKit says nothing here, also not late about a cookie of an earlier test.
     func testTheAppLooksForTheLoginItself() throws {
         let login = try cookie(ServerAddress.loginName, "one")
         let data = FakeData([])
         let model = model(data)
+        model.page.view.configuration.websiteDataStore.httpCookieStore.remove(model.page)
         defer { SharedLogin.delete() }
         turn(for: 0.2)
         data.cookies = [login]
@@ -99,14 +100,24 @@ import XCTest
         data.cookies = []
         until("the logout is found, also for the share sheet") { !model.page.hasLogin && SharedLogin.read() == nil }
         XCTAssertEqual(changes, 2)
-        // Behind it does not look, and in front again it does at once.
+        // A look that is under way when the app goes behind is finished, and what it finds counts.
+        data.answers = 0
+        until("a look is under way") { data.isAsked }
         model.phaseChanged(.background)
         data.cookies = [login]
-        turn(for: 0.3)
-        XCTAssertEqual(changes, 2)
-        model.phaseChanged(.active)
-        until("the login is found in front") { model.page.hasLogin }
+        data.answerAll()
+        until("it is finished") { model.page.hasLogin && SharedLogin.read() != nil }
         XCTAssertEqual(changes, 3)
+        // Behind no new one begins, and in front again one does at once.
+        var questions = 0
+        data.asked = { questions += 1 }
+        data.cookies = []
+        turn(for: 0.3)
+        XCTAssertEqual(questions, 0)
+        XCTAssertEqual(changes, 3)
+        model.phaseChanged(.active)
+        until("the logout is found in front") { !model.page.hasLogin && SharedLogin.read() == nil }
+        XCTAssertEqual(changes, 4)
     }
 
     /// Who asks for the login, as Siri does, may be the first to see that it has changed.
