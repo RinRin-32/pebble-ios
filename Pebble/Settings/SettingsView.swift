@@ -92,17 +92,19 @@ struct SettingsView: View {
     private func save() {
         do {
             let new = try ServerAddress(address)
-            leave { await model.use(new) }
+            leave { model.startLeaving(for: new) }
         } catch {
             problem = error.message
             path = [.general]
         }
     }
 
-    private func leave(_ work: @escaping () async -> Void) {
+    /// Begins at once, and closes the settings when it is done.
+    private func leave(_ begin: () -> Task<Void, Never>?) {
+        guard !model.isLeaving else { return }
+        let work = begin()
         Task {
-            guard !model.isLeaving else { return }
-            await work()
+            await work?.value
             dismiss()
         }
     }
@@ -149,7 +151,7 @@ struct WelcomeView: View {
     private func open() {
         do {
             let address = try ServerAddress(text)
-            Task { await model.use(address) }
+            model.startLeaving(for: address)
         } catch {
             problem = error.message
         }
@@ -163,8 +165,13 @@ private struct GeneralSettings: View {
     /// Nil while there is no new address.
     let save: (() -> Void)?
     /// Does the work and closes the settings.
-    let leave: (@escaping () async -> Void) -> Void
+    let leave: (() -> Task<Void, Never>?) -> Void
     @State private var asksLogout = false
+
+    private func reload() -> Task<Void, Never>? {
+        model.page.reload()
+        return nil
+    }
 
     var body: some View {
         Form {
@@ -187,7 +194,7 @@ private struct GeneralSettings: View {
                 Button("Connect again", action: model.device.connectAgain)
             }
             // With a new address it is not clear which pebble is meant.
-            Button("Reload pebble") { leave { model.page.reload() } }.disabled(save != nil)
+            Button("Reload pebble") { leave(reload) }.disabled(save != nil)
         } footer: {
             Text("The connection is for what you switch on here, such as the calendar.")
         }
@@ -201,7 +208,7 @@ private struct GeneralSettings: View {
                     "Log out of pebble on this device?", isPresented: $asksLogout, titleVisibility: .visible
                 ) {
                     Button("Log out", role: .destructive) {
-                        leave { await model.logOut() }
+                        leave { model.startLeaving() }
                     }
                 }
         } footer: {
@@ -443,7 +450,7 @@ private struct SharingSettings: View {
                 SettingsSwitch(
                     "Let the share sheet send to pebble", note: "Each time makes a new chat.", isOn: $settings.sharing
                 )
-                .onChange(of: settings.sharing) { Task { await model.updateSharedLogin() } }
+                .onChange(of: settings.sharing) { model.sharingChanged() }
             } footer: {
                 Text(
                     "For this, your login is also kept in the keychain of this device. "

@@ -164,6 +164,20 @@ import Testing
         _ = try await connect()
     }
 
+    /// The login is found late, and it is the one this connection has.
+    @Test func aFoundLoginOpensOnlyWhatWaitsForIt() async throws {
+        login = nil
+        device.settingsChanged()
+        while device.state != .loggedOut { await Task.yield() }
+        login = "turnstone_auth_console=x"
+        device.loginFound()
+        let socket = try await connect()
+        socket.say(Self.welcome)
+        while device.state != .connected { await Task.yield() }
+        device.loginFound()
+        #expect(device.state == .connected && !socket.isClosed)
+    }
+
     @Test func withoutALoginNothingIsSent() async throws {
         login = nil
         device.settingsChanged()

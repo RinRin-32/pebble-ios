@@ -202,12 +202,59 @@ extension LogoutTests {
         settings.sharing = true
         await model.updateSharedLogin()
         #expect(SharedLogin.read() == shared)
+        // No answer is no logout.
+        let stuck = AppModel(settings: settings, data: data, limit: Limit { _, action in Task { action() } })
+        stuck.page.trust(old)
+        data.answers = 0
+        await stuck.updateSharedLogin()
+        #expect(SharedLogin.read() == shared)
+        // This one is done. It must not save again after the logout below.
+        (stuck.page.loginChanged, stuck.page.loginFound) = ({}, {})
+        data.answerAll()
         // Even if WebKit does not answer.
         data.answers = 0
         let logout = Task { await model.logOut() }
         while SharedLogin.read() != nil { try await pause() }
         data.answerAll()
         await logout.value
+        #expect(SharedLogin.read() == nil)
+    }
+
+    /// Without waiting for a task.
+    @Test(.timeLimit(.minutes(1))) func theShareSheetLosesTheLoginAtOnce() async {
+        _ = await AppModel.main.page.login(for: old)
+        let settings = Settings(defaults: defaults)
+        settings.use(old)
+        settings.sharing = true
+        let model = AppModel(settings: settings, data: FakeData([]))
+        let shared = SharedLogin(address: "http://localhost:1/", cookie: "old")
+        shared.save()
+        model.page.loginChanged()  // there is none
+        #expect(SharedLogin.read() == nil)
+        shared.save()
+        settings.sharing = false
+        model.sharingChanged()
+        #expect(SharedLogin.read() == nil)
+    }
+
+    /// Logged out elsewhere, then a new start: nothing is known yet, and the answer comes late.
+    @Test(.timeLimit(.minutes(1))) func aLateNoLoginClearsTheShareSheet() async throws {
+        let settings = Settings(defaults: defaults)
+        settings.use(old)
+        settings.sharing = true
+        // The app that runs the tests reads its own login at its start, for the same place in the keychain.
+        _ = await AppModel.main.page.login(for: old)
+        let data = FakeData([])
+        data.answers = 0
+        let model = AppModel(settings: settings, data: data, limit: Limit { _, action in Task { action() } })
+        let shared = SharedLogin(address: "http://localhost:1/", cookie: "old")
+        shared.save()
+        await model.updateSharedLogin()
+        // Also the question at the start has had no answer in time by then.
+        for _ in 0..<10 { try await pause() }
+        #expect(SharedLogin.read() == shared)
+        data.answerAll()
+        for _ in 0..<20 where SharedLogin.read() != nil { try await pause() }
         #expect(SharedLogin.read() == nil)
     }
 

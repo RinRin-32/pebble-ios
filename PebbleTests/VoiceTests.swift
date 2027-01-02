@@ -19,6 +19,7 @@ import XCTest
     private var defaults: UserDefaults!
     private var suite = ""
     private var isUnlocked = true
+    private var state = UIApplication.State.active
     private var looks = 0
     private var onLook: () -> Void = {}
     private var timesAsked = 0
@@ -126,6 +127,7 @@ import XCTest
         let settings = Settings(defaults: defaults)
         settings.shortcuts = true
         let phone = Phone(
+            state: { [weak self] in self?.state ?? .active },
             isUnlocked: { [weak self] in
                 self?.looks += 1
                 self?.onLook()
@@ -179,6 +181,11 @@ import XCTest
             }
         }
         return answer
+    }
+    /// Does something to the page. Without an answer the test is red: it may not have happened.
+    private func act(_ page: PebblePage, _ script: String, line: Int = #line) {
+        let isDone = answered(script, line: line) { done in page.view.evaluateJavaScript(script) { _, _ in done() } }
+        XCTAssert(isDone, "line \(line) did not happen")
     }
     private func endVoice(_ page: PebblePage, line: Int = #line) {
         XCTAssert(answered("endVoice", line: line) { page.endVoice($0) })
@@ -289,8 +296,16 @@ import XCTest
         try stopsLooking(model)
         watch.lock()
         isUnlocked = false
-        _ = run(
-            model.page,
+        try start(kind, in: model.page)
+        try untilNot("late start off") { model.page.isRecording }
+        XCTAssert(run(model.page, "String(track.muted || track.readyState == 'ended')") == "true")
+        XCTAssert(model.page.view === view)
+        XCTAssertFalse(watch.stoodStill(), watch.verdict)
+    }
+
+    private func start(_ kind: String, in page: PebblePage) throws {
+        act(
+            page,
             """
             window.did = [];
             navigator.mediaDevices.getUserMedia({ \(kind): true }).then((got) => {
@@ -298,10 +313,27 @@ import XCTest
               did.push("started");
             }); ''
             """)
-        try untilNot("late start") { did(model.page) != "started" }
-        try untilNot("late start off") { model.page.isRecording }
-        XCTAssert(run(model.page, "String(track.muted || track.readyState == 'ended')") == "true")
-        XCTAssert(model.page.view === view)
+        try untilNot("late start") { did(page) != "started" }
+    }
+
+    /// Then the phone is locked, and iOS does not tell.
+    func testWhatStartsBehindWhileUnlockedIsWatchedAudio() throws {
+        try whatStartsBehindWhileUnlockedIsWatched("audio")
+    }
+    func testWhatStartsBehindWhileUnlockedIsWatchedVideo() throws {
+        try whatStartsBehindWhileUnlockedIsWatched("video")
+    }
+    private func whatStartsBehindWhileUnlockedIsWatched(_ kind: String) throws {
+        let model = try model("<p>The chat</p>")
+        let page = model.page
+        try untilNot("page ready") { page.view.isLoading }
+        state = .background
+        try stopsLooking(model)
+        try start(kind, in: page)
+        try untilNot("recording") { !page.isRecording }
+        watch.lock()
+        isUnlocked = false
+        try untilNot("off after the lock") { page.isRecording }
         XCTAssertFalse(watch.stoodStill(), watch.verdict)
     }
 
@@ -318,7 +350,7 @@ import XCTest
     func testSoundBesideAPausedOneIsSeen() throws {
         let model = try model(Self.reading)
         try untilNot("page ready") { did(model.page) != "" }
-        _ = run(model.page, "reading.play(); reading.pause(); other.play(); ''")
+        act(model.page, "reading.play(); reading.pause(); other.play(); ''")
         looks = 0
         model.phaseChanged(.background)
         try isSeenAtTheLock(model.page)
@@ -364,6 +396,16 @@ import XCTest
         try untilNot("microphone off") { view.microphoneCaptureState != .none }
         XCTAssert(model.page.view === view)
         XCTAssertFalse(watch.stoodStill(), watch.verdict)
+    }
+
+    /// Before any task of the logout has run.
+    func testLoggingOutTurnsTheMicrophoneOffAtOnce() throws {
+        let model = try talk()
+        let view = model.page.view
+        watch.step("microphone off, queue held")
+        holdingTheQueue({ model.startLeaving() }, while: { view.microphoneCaptureState != .none })
+        XCTAssert(view.microphoneCaptureState == .none)
+        try untilNot("logged out") { model.isLeaving }
     }
 
     func testVoiceModeThatStaysGoesWithItsPage() throws {
@@ -415,11 +457,11 @@ import XCTest
         let page = model.page
         try untilNot("page ready") { did(page) != "" }
         let paused = "[reading, other].map((s) => s.paused).join(' ')"
-        _ = run(page, "load(); other.play(); \(comesLater ? "" : "speak();") ''")
+        act(page, "load(); other.play(); \(comesLater ? "" : "speak();") ''")
         try untilNot("sound on") { run(page, paused) != "\(comesLater) false" }
         watch.lock()
         endVoice(page)
-        if comesLater { _ = run(page, "speak(); ''") }
+        if comesLater { act(page, "speak(); ''") }
         try untilNot("reading stopped") { did(page) != "stopped" }
         XCTAssert(run(page, paused) == "true true")
         XCTAssertFalse(watch.stoodStill(), watch.verdict)
@@ -451,7 +493,7 @@ import XCTest
         endVoice(page)
         XCTAssert(page.waiting == nil)
         // Ready now. What waited looks every 200 ms, so a newer action goes through after it.
-        _ = run(page, "window.TS_SHELL = {}; ''")
+        act(page, "window.TS_SHELL = {}; ''")
         page.perform(.newChat)
         try untilNot("newer action done") { did(page) == "" }
         try untilNot("nothing waits") { page.waiting != nil }

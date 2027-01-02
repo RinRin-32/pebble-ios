@@ -192,7 +192,7 @@ final class FakeServer: URLProtocol {
         settings.shortcuts = true
         settings.access.calendar = true
         return AppModel(
-            settings: settings, data: FakeData([login]), limit: Limit { _, _ in },
+            settings: settings, data: FakeData([login]),
             look: { Allowed(entries: [.event], location: false) },
             phone: Phone(
                 state: { [unowned self] in state }, isUnlocked: { [weak self] in self?.isUnlocked ?? true },

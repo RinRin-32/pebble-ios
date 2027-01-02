@@ -48,7 +48,7 @@ final class WebSocket: DeviceSocket {
         let (answers, answer) = AsyncStream.makeStream(of: Bool.self)
         task.sendPing { @Sendable in answer.yield($0 == nil) }
         let clock = Task {
-            try? await Task.sleep(for: .seconds(4))
+            try? await pause(for: .seconds(4))
             answer.yield(false)
         }
         defer { clock.cancel() }

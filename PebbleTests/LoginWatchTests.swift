@@ -87,11 +87,12 @@ import XCTest
         XCTAssert(isSo(), what, line: line)
     }
 
-    /// WebKit says nothing here.
+    /// WebKit says nothing here, also not late about a cookie of an earlier test.
     func testTheAppLooksForTheLoginItself() throws {
         let login = try cookie(ServerAddress.loginName, "one")
         let data = FakeData([])
         let model = model(data)
+        model.page.view.configuration.websiteDataStore.httpCookieStore.remove(model.page)
         defer { SharedLogin.delete() }
         turn(for: 0.2)
         data.cookies = [login]
@@ -99,14 +100,24 @@ import XCTest
         data.cookies = []
         until("the logout is found, also for the share sheet") { !model.page.hasLogin && SharedLogin.read() == nil }
         XCTAssertEqual(changes, 2)
-        // Behind it does not look, and in front again it does at once.
+        // A look that is under way when the app goes behind is finished, and what it finds counts.
+        data.answers = 0
+        until("a look is under way") { data.isAsked }
         model.phaseChanged(.background)
         data.cookies = [login]
-        turn(for: 0.3)
-        XCTAssertEqual(changes, 2)
-        model.phaseChanged(.active)
-        until("the login is found in front") { model.page.hasLogin }
+        data.answerAll()
+        until("it is finished") { model.page.hasLogin && SharedLogin.read() != nil }
         XCTAssertEqual(changes, 3)
+        // Behind no new one begins, and in front again one does at once.
+        var questions = 0
+        data.asked = { questions += 1 }
+        data.cookies = []
+        turn(for: 0.3)
+        XCTAssertEqual(questions, 0)
+        XCTAssertEqual(changes, 3)
+        model.phaseChanged(.active)
+        until("the logout is found in front") { !model.page.hasLogin && SharedLogin.read() == nil }
+        XCTAssertEqual(changes, 4)
     }
 
     /// Who asks for the login, as Siri does, may be the first to see that it has changed.
@@ -166,6 +177,15 @@ import XCTest
     func testALogoutAfterASoundIsNoticed() throws {
         let store = WKWebsiteDataStore.default().httpCookieStore
         let login = try cookie(ServerAddress.loginName, UUID().uuidString)
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+        let window = try XCTUnwrap(windows.first)
+        // Without any page iOS gives WebKit's network process only time that is left over. On GitHub's
+        // busy Mac it then answered nothing for 5 s.
+        let first = WKWebView()
+        window.addSubview(first)
+        defer { first.removeFromSuperview() }
+        first.loadHTMLString("<p>first</p>", baseURL: nil)
+        until("a page is there") { !first.isLoading }
         // The app's own tests leave a login in the simulator.
         XCTAssert(
             answered("delete old logins") { done in
@@ -183,8 +203,7 @@ import XCTest
             })
         let model = model(WebKitData())
         let view = model.page.view
-        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
-        try XCTUnwrap(windows.first).addSubview(view)
+        window.addSubview(view)
         defer {
             view.removeFromSuperview()
             SharedLogin.delete()

@@ -42,19 +42,33 @@ final class PebblePage: NSObject {
     @ObservationIgnored var openSettings: () -> Void = {}
     /// The login cookie came, went or was renewed.
     @ObservationIgnored var loginChanged: () -> Void = {}
+    /// Somebody asked for the login and got no answer in time. Now it is known, and the same as before, which may be none.
+    @ObservationIgnored var loginFound: () -> Void = {}
     @ObservationIgnored var openOutside: (URL) -> Void = { UIApplication.shared.open($0) }
     @ObservationIgnored var isLocked: () -> Bool = { false }
     /// A call ended while the phone is locked.
     @ObservationIgnored var endedLocked: () -> Void = {}
+    /// The microphone or the camera went on, with the phone unlocked.
+    @ObservationIgnored var captureBegan: () -> Void = {}
     @ObservationIgnored private var address: ServerAddress?
     @ObservationIgnored private var rules: [ObjectIdentifier: NavigationRules] = [:]
     @ObservationIgnored private var lastLogin: String?
-    /// Whether it was ever read. The first answer is no change.
-    @ObservationIgnored private var isLoginKnown = false
-    /// The number of the question without an answer yet, and how many there were.
+    /// Somebody asked for the login and got no answer.
+    @ObservationIgnored private(set) var missedLogin = false
+    @ObservationIgnored private var lateLogin: (login: String?, time: ContinuousClock.Instant)?
+    /// How often WebKit was asked for the login, and the newest question with an answer.
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var known = 0
+    /// Questions without an answer in time, since the last answer.
+    @ObservationIgnored private var unanswered = 0
+    /// Goes up with a logout and a new address.
+    @ObservationIgnored private var visit = 0
+    /// The number of the app's own look that still runs, and how many there were.
     @ObservationIgnored private var looking: Int?
     @ObservationIgnored private var looks = 0
     @ObservationIgnored private var isForgetting: Bool
+    /// A logout began, perhaps while an earlier one is still being finished.
+    @ObservationIgnored private var hasToForget = false
     @ObservationIgnored private let data: any WebData
     @ObservationIgnored private let limit: Limit
     @ObservationIgnored private let removal: LoginRemoval
@@ -125,7 +139,8 @@ final class PebblePage: NSObject {
 
     /// Also what starts only after the lock goes off again.
     private func captureChanged(_ state: WKMediaCaptureState) {
-        if state == .active, isLocked() { endedLocked() }
+        guard state == .active else { return }
+        if isLocked() { endedLocked() } else { captureBegan() }
     }
 
     /// A page that hangs would stay on the screen, so it goes together with its view.
@@ -201,6 +216,10 @@ final class PebblePage: NSObject {
 
     /// From now on this address is pebble, and no other.
     func trust(_ address: ServerAddress) {
+        if self.address != nil, self.address != address {
+            leaveLogin()
+            lastLogin = nil
+        }
         self.address = address
         rules = [ObjectIdentifier(view): NavigationRules(address: address)]
         checkForFraudIfNeeded()
@@ -224,8 +243,20 @@ final class PebblePage: NSObject {
     /// At the start, before the first page. False if WebKit does not answer.
     func finishLogout() async -> Bool {
         couldNotLogOut = await !removal.finishEarlier()
-        isForgetting = false
+        isForgetting = hasToForget
         return !couldNotLogOut
+    }
+
+    /// What needs no answer: nobody gets the login any more, its removal is noted for the next start,
+    /// and microphone, camera and sound end. `forget` has to follow.
+    func startForgetting() {
+        guard let address else { return }
+        (isForgetting, hasToForget) = (true, true)
+        leaveLogin()
+        removal.note(address)
+        popup?.view.setMicrophoneCaptureState(.none, completionHandler: nil)
+        popup?.view.setCameraCaptureState(.none, completionHandler: nil)
+        endVoice()
     }
 
     /// Removes the login and everything else pebble's pages stored here. False if WebKit
@@ -233,8 +264,9 @@ final class PebblePage: NSObject {
     func forget() async -> Bool {
         guard let address else { return true }
         isForgetting = true
+        leaveLogin()
         waiting = nil
-        defer { isForgetting = false }
+        defer { (isForgetting, hasToForget) = (false, false) }
         couldNotLogOut = await !removal.begin(address)
         // Also without an answer: the old chat and its microphone end.
         if let popup { _ = await end(popup.view) }
@@ -244,7 +276,7 @@ final class PebblePage: NSObject {
         guard !couldNotLogOut else { return false }
         _ = await limit.atMost(.seconds(5), "Removing the data") { [data] in await data.removeAll() }
         await removal.finish(address)
-        (lastLogin, isLoginKnown) = (nil, false)
+        lastLogin = nil
         return true
     }
 
@@ -346,45 +378,82 @@ final class PebblePage: NSObject {
 
     // MARK: Login
 
-    /// The `Cookie` header for `address`: pebble's login and nothing else.
+    /// The `Cookie` header for `address`: pebble's login and nothing else. Nil also if WebKit does
+    /// not say in time. Then `missedLogin` is set, and `loginChanged` or `loginFound` comes later.
     func login(for address: ServerAddress) async -> String? {
-        let login = await readLogin(for: address)
-        guard address == self.address else { return login }
-        // Known from now on, so that a logout is noticed also after a new start.
-        let isNew = isLoginKnown && login != lastLogin && !isForgetting && !couldNotLogOut
-        (lastLogin, isLoginKnown) = (login, true)
-        if isNew { loginChanged() }
-        return login
+        let isOurs = address == self.address
+        if isOurs, let lateLogin, .now - lateLogin.time < .seconds(10) { return lateLogin.login }
+        guard let reading = await readLogin(for: address, isMissed: isOurs) else { return nil }
+        guard isOurs else { return reading.login }
+        // The first answer after the start of the app is no change for who asks.
+        learn(reading, tells: known > 0)
+        return lastLogin
     }
 
     var hasLogin: Bool { lastLogin != nil }
 
-    private func readLogin(for address: ServerAddress) async -> String? {
+    /// Which login WebKit had when it was asked for the `number`th time.
+    private struct Reading { let login: String?, number: Int }
+
+    /// Nil without an answer in time, which does not mean that there is no login. What comes late
+    /// is used then, unless a logout or a new address began meanwhile.
+    private func readLogin(for address: ServerAddress, isMissed: Bool) async -> Reading? {
         guard !isForgetting, !couldNotLogOut else { return nil }
-        let cookies = await data.allCookies()
-        // Logging out may have begun while WebKit looked.
-        guard !isForgetting, !couldNotLogOut else { return nil }
-        return cookies.first(where: address.isLogin).map { "\($0.name)=\($0.value)" }
+        asked += 1
+        let (number, visit) = (asked, visit)
+        let work = Task { await data.allCookies() }
+        func reading(_ cookies: [HTTPCookie]) -> Reading {
+            Reading(login: cookies.first(where: address.isLogin).map { "\($0.name)=\($0.value)" }, number: number)
+        }
+        if await limit.atMost(.seconds(10), "Reading the login", { _ = await work.value }) {
+            let cookies = await work.value
+            unanswered = 0
+            return visit == self.visit ? reading(cookies) : nil
+        }
+        unanswered += 1
+        guard visit == self.visit, address == self.address else { return nil }
+        if isMissed { missedLogin = true }
+        Task { [weak self] in
+            let late = reading(await work.value)
+            guard let self else { return }
+            unanswered = 0
+            guard visit == self.visit, late.number > known else { return }
+            learn(late)
+            // Who hears of it asks for it, and must not wait for WebKit again.
+            lateLogin = (late.login, .now)
+        }
+        return nil
     }
 
-    private func readLogin() async {
-        guard let address else { return }
-        let login = await readLogin(for: address)
-        let isNew = login != lastLogin
-        (lastLogin, isLoginKnown) = (login, true)
-        if isNew { loginChanged() }
+    private func learn(_ reading: Reading, tells: Bool = true) {
+        guard reading.number > known else { return }
+        let (isNew, wasMissed) = (reading.login != lastLogin, missedLogin)
+        (known, lastLogin, missedLogin, lateLogin) = (reading.number, reading.login, false, nil)
+        if isNew, tells { loginChanged() } else if wasMissed { loginFound() }
+    }
+
+    /// A logout or another address: no answer from before counts any more.
+    private func leaveLogin() {
+        visit += 1
+        (lateLogin, missedLogin) = (nil, false)
+    }
+
+    private func lookOnce() async {
+        guard let address, let reading = await readLogin(for: address, isMissed: false) else { return }
+        learn(reading)
     }
 
     /// WebKit tells of no changed cookie any more after a page on the screen made a sound, until the
-    /// app starts again. So the app in front also looks itself, one question at a time.
-    /// `anew` also if the last one has no answer yet: WebKit may have lost it.
+    /// app starts again. So the app in front also looks itself, one look at a time.
+    /// `anew` also if the last one has no answer yet, and if WebKit seems to answer nothing: one lost
+    /// answer does not end the looking, and one that hangs does not get more and more questions.
     func lookForLogin(anew: Bool = false) {
-        guard anew || looking == nil, !isForgetting, !couldNotLogOut else { return }
+        guard anew || (looking == nil && unanswered < 2), !isForgetting, !couldNotLogOut else { return }
         looks += 1
         let mine = looks
         looking = mine
         Task {
-            await readLogin()
+            await lookOnce()
             if looking == mine { looking = nil }
         }
     }
@@ -407,7 +476,8 @@ final class PebblePage: NSObject {
 
 extension PebblePage: WKHTTPCookieStoreObserver {
     func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
-        Task { await readLogin() }
+        lateLogin = nil
+        Task { await lookOnce() }
     }
 }
 
