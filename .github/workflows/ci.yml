@@ -76,7 +76,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       OPTIONS: >-
         -project Pebble.xcodeproj -scheme Pebble -derivedDataPath build
-        -destination platform=iOS\ Simulator,name=iPhone\ 17 -parallel-testing-enabled NO
+        -destination ${SIMULATOR:-platform=iOS\ Simulator,name=iPhone\ 17} -parallel-testing-enabled NO
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,6 +86,22 @@ jobs:
       - name: Build
         id: build
         run: eval xcodebuild "$OPTIONS" -quiet build-for-testing
+      # GitHub's Mac has only older ones, with a bug of WebKit: docs/TESTING.md. Without it the job goes on.
+      - name: Load iOS 27.3
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          find_it() { xcrun simctl list runtimes | grep -F "iOS 27.3 " | grep -oE "com\.apple\.[^ ]+" | tail -1; }
+          [ -n "$(find_it)" ] || xcodebuild -downloadPlatform iOS -buildVersion 27.3 > load.log 2>&1 || tail -5 load.log
+          ID=$(xcrun simctl create "iPhone with 27.3" "iPhone 17" "$(find_it)")
+          echo "SIMULATOR=id=$ID" >> "$GITHUB_ENV"
+      - name: Which iOS
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          if [ -n "$SIMULATOR" ]; then echo "Tested on iOS 27.3."
+          else echo "**iOS 27.3 could not be loaded.** Tested on what was there:"; xcrun simctl list runtimes | grep "iOS 27"
+          fi | tee -a "$GITHUB_STEP_SUMMARY"
       # The classes are named here, so a new test has to pass.
       - name: Logic tests
         run: >-

@@ -27,6 +27,9 @@ xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTes
 - `Waited for <…>` names the step a voice test was at. `NO ANSWER to <…>` is a question WebKit did not
   answer within 5 s. The test then asks again until its own limit. `SWIFT SLEEP MISSING` counts
   sleeps that did not come back; the tests do not wait for them.
+- The iOS 27 job loads the simulator of iOS 27.3. If that fails, it goes on with what GitHub's Mac has and
+  says so in the summary. On iOS 27.2 `testAFrozenPageGoesWithItsMicrophone` and
+  `testAFrozenPageIsLetGoWhileTheQueueIsHeld` then fail: WebKit's bug 325090, see rule 8 in SAFETY.md.
 - The voice tests are XCTest and not `async`: they turn the main run loop themselves. In CI on iOS 27
   `async` ones stood still, also after the page had answered. `RESUMED BUT NOT RUN` says that the
   answer came and Swift did not run the waiting task again; `NEITHER ANSWER NOR TIMER` that nothing came.
