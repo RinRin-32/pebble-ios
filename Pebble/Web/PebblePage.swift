@@ -43,9 +43,17 @@ final class PebblePage: NSObject {
     /// The login cookie came, went or was renewed.
     @ObservationIgnored var loginChanged: () -> Void = {}
     @ObservationIgnored var openOutside: (URL) -> Void = { UIApplication.shared.open($0) }
+    @ObservationIgnored var isLocked: () -> Bool = { false }
+    /// A call ended while the phone is locked.
+    @ObservationIgnored var endedLocked: () -> Void = {}
     @ObservationIgnored private var address: ServerAddress?
     @ObservationIgnored private var rules: [ObjectIdentifier: NavigationRules] = [:]
     @ObservationIgnored private var lastLogin: String?
+    /// Whether it was ever read. The first answer is no change.
+    @ObservationIgnored private var isLoginKnown = false
+    /// The number of the question without an answer yet, and how many there were.
+    @ObservationIgnored private var looking: Int?
+    @ObservationIgnored private var looks = 0
     @ObservationIgnored private var isForgetting: Bool
     @ObservationIgnored private let data: any WebData
     @ObservationIgnored private let limit: Limit
@@ -54,7 +62,7 @@ final class PebblePage: NSObject {
     @ObservationIgnored private var waitingSince = ContinuousClock.now
     /// Tells a script in the page that a newer action has come.
     @ObservationIgnored private var actionNumber = 0
-    @ObservationIgnored private var microphone: NSKeyValueObservation?
+    @ObservationIgnored private var capture: [NSKeyValueObservation] = []
     @ObservationIgnored private var downloads: [ObjectIdentifier: URL] = [:]
     private static let downloadFolder = FileManager.default.temporaryDirectory.appending(path: "Downloads")
     private static let log = Logger(subsystem: "io.github.rinrin32.pebble.ios", category: "page")
@@ -74,6 +82,9 @@ final class PebblePage: NSObject {
             self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification, object: nil)
     }
 
+    /// WebKit would take a later page at the same place in memory for this one, and tell it nothing.
+    isolated deinit { view.configuration.websiteDataStore.httpCookieStore.remove(self) }
+
     private static func newView() -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -91,7 +102,8 @@ final class PebblePage: NSObject {
     }
 
     private func use(_ view: WKWebView) {
-        view.configuration.userContentController.add(self, contentWorld: Self.world, name: "pebbleApp")
+        view.configuration.userContentController.add(
+            Messages(page: self), contentWorld: Self.world, name: "pebbleApp")
         prepare(view)
         // Pebble places itself around the notch, the keyboard and the home bar.
         view.scrollView.contentInsetAdjustmentBehavior = .never
@@ -99,11 +111,21 @@ final class PebblePage: NSObject {
         view.isOpaque = false
         view.backgroundColor = UIColor(named: "Background")
         // The page asks for this itself, but only newer iOS versions allow it in apps.
-        microphone = view.observe(\.microphoneCaptureState) { view, _ in
+        let microphone = view.observe(\.microphoneCaptureState) { [weak self] view, _ in
             MainActor.assumeIsolated {
                 UIApplication.shared.isIdleTimerDisabled = view.microphoneCaptureState == .active
+                self?.captureChanged(view.microphoneCaptureState)
             }
         }
+        let camera = view.observe(\.cameraCaptureState) { [weak self] view, _ in
+            MainActor.assumeIsolated { self?.captureChanged(view.cameraCaptureState) }
+        }
+        capture = [microphone, camera]
+    }
+
+    /// Also what starts only after the lock goes off again.
+    private func captureChanged(_ state: WKMediaCaptureState) {
+        if state == .active, isLocked() { endedLocked() }
     }
 
     /// A page that hangs would stay on the screen, so it goes together with its view.
@@ -111,6 +133,7 @@ final class PebblePage: NSObject {
         view.configuration.userContentController.removeAllScriptMessageHandlers()
         view.navigationDelegate = nil
         view.uiDelegate = nil
+        view.removeFromSuperview()
         view = Self.newView()
         use(view)
         UIApplication.shared.isIdleTimerDisabled = false
@@ -157,6 +180,7 @@ final class PebblePage: NSObject {
         try! String(contentsOf: Bundle.main.url(forResource: name, withExtension: "js")!, encoding: .utf8)
     }
     static let actionScript = script("action")
+    private static let endVoiceScript = script("endvoice")
 
     private func prepare(_ view: WKWebView) {
         view.navigationDelegate = self
@@ -220,16 +244,13 @@ final class PebblePage: NSObject {
         guard !couldNotLogOut else { return false }
         _ = await limit.atMost(.seconds(5), "Removing the data") { [data] in await data.removeAll() }
         await removal.finish(address)
-        lastLogin = nil
+        (lastLogin, isLoginKnown) = (nil, false)
         return true
     }
 
     /// Turns microphone and camera off and replaces the page with an empty one. False if it hangs.
     private func end(_ view: WKWebView) async -> Bool {
-        _ = await limit.atMost(.seconds(2), "Ending microphone and camera") {
-            await view.setMicrophoneCaptureState(.none)
-            await view.setCameraCaptureState(.none)
-        }
+        await endCapture(view)
         view.stopLoading()
         view.loadHTMLString("", baseURL: nil)
         let (loaded, done) = AsyncStream<Void>.makeStream()
@@ -238,6 +259,74 @@ final class PebblePage: NSObject {
         }
         defer { watch.invalidate() }
         return await limit.atMost(.seconds(5), "Ending the page") { for await _ in loaded { break } }
+    }
+
+    private func endCapture(_ view: WKWebView) async {
+        await ask(view, .seconds(2), "Ending microphone and camera") { view, done in
+            view.setMicrophoneCaptureState(.none) { [weak view] in
+                guard let view else { return done() }
+                view.setCameraCaptureState(.none, completionHandler: done)
+            }
+        }
+    }
+
+    /// Whether the page answered in time. One that hangs is not kept by the question: it
+    /// could go on with its microphone.
+    @discardableResult private func ask(
+        _ view: WKWebView, _ time: DispatchTimeInterval, _ name: String,
+        _ question: @escaping @MainActor (WKWebView, @escaping @MainActor @Sendable () -> Void) -> Void
+    ) async -> Bool {
+        let (answered, done) = AsyncStream<Void>.makeStream()
+        question(view) { done.yield() }
+        return await limit.atMost(time, name) { for await _ in answered { break } }
+    }
+
+    var isRecording: Bool { view.microphoneCaptureState != .none || view.cameraCaptureState != .none }
+
+    /// Tells it if the page or its window has any sound, also a paused one: WebKit says "paused"
+    /// for all of them if one is, also while another one plays.
+    func ifSound(_ tell: @escaping () -> Void) {
+        for view in [view, popup?.view].compactMap(\.self) {
+            view.requestMediaPlaybackState { if $0 != .none { tell() } }
+        }
+    }
+
+    /// The phone was locked: nothing is recorded or spoken any more. The chat stays as it is.
+    /// All of it is told to WebKit at once, and nothing here waits for the main queue.
+    func endVoice(_ done: @escaping () -> Void = {}) {
+        if waiting == .voice {
+            waiting = nil
+            // Also when it already waits in the page.
+            actionNumber += 1
+        }
+        let (view, wasOn) = (view, isRecording)
+        let ending = Ending { [weak self, weak view] missing in
+            for step in missing { Self.log.error("Ending \(step.rawValue, privacy: .public) took too long") }
+            // A page that hangs, or a newer pebble with another button.
+            if let view, wasOn, !missing.isSubset(of: [.sound]) { self?.openAgain(insteadOf: view) }
+            done()
+        }
+        view.setMicrophoneCaptureState(.none) { ending.did(.microphone) }
+        view.setCameraCaptureState(.none) { ending.did(.camera) }
+        // An error means that the page went away, and voice mode with it.
+        view.callAsyncJavaScript(
+            Self.endVoiceScript, arguments: ["number": actionNumber], in: nil, in: .page
+        ) { _ in ending.did(.voiceMode) }
+        // Anything else that plays, also if pebble's buttons have changed.
+        popup?.view.pauseAllMediaPlayback(completionHandler: nil)
+        view.pauseAllMediaPlayback { ending.did(.sound) }
+    }
+
+    /// The same chat in a new page. The old one goes at once: one that hangs would go on recording.
+    private func openAgain(insteadOf old: WKWebView) {
+        // Meanwhile a logout may have begun.
+        guard old === view, !isForgetting, let address else { return }
+        let url = old.url
+        old.stopLoading()
+        old.loadHTMLString("", baseURL: nil)
+        replaceView()
+        trust(address)
+        view.load(URLRequest(url: url ?? address.url))
     }
 
     /// The app is in front again, or a call ended.
@@ -252,7 +341,7 @@ final class PebblePage: NSObject {
     @objc nonisolated private func interrupted(_ note: Notification) {
         let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
         guard type == AVAudioSession.InterruptionType.ended.rawValue else { return }
-        Task { @MainActor in wake() }
+        onMainLoop { [self] in if isLocked() { endedLocked() } else { wake() } }
     }
 
     // MARK: Login
@@ -260,8 +349,11 @@ final class PebblePage: NSObject {
     /// The `Cookie` header for `address`: pebble's login and nothing else.
     func login(for address: ServerAddress) async -> String? {
         let login = await readLogin(for: address)
+        guard address == self.address else { return login }
         // Known from now on, so that a logout is noticed also after a new start.
-        if address == self.address { lastLogin = login }
+        let isNew = isLoginKnown && login != lastLogin && !isForgetting && !couldNotLogOut
+        (lastLogin, isLoginKnown) = (login, true)
+        if isNew { loginChanged() }
         return login
     }
 
@@ -278,9 +370,23 @@ final class PebblePage: NSObject {
     private func readLogin() async {
         guard let address else { return }
         let login = await readLogin(for: address)
-        guard login != lastLogin else { return }
-        lastLogin = login
-        loginChanged()
+        let isNew = login != lastLogin
+        (lastLogin, isLoginKnown) = (login, true)
+        if isNew { loginChanged() }
+    }
+
+    /// WebKit tells of no changed cookie any more after a page on the screen made a sound, until the
+    /// app starts again. So the app in front also looks itself, one question at a time.
+    /// `anew` also if the last one has no answer yet: WebKit may have lost it.
+    func lookForLogin(anew: Bool = false) {
+        guard anew || looking == nil, !isForgetting, !couldNotLogOut else { return }
+        looks += 1
+        let mine = looks
+        looking = mine
+        Task {
+            await readLogin()
+            if looking == mine { looking = nil }
+        }
     }
 
     private func isPebble(_ frame: WKFrameInfo) -> Bool {
@@ -305,8 +411,50 @@ extension PebblePage: WKHTTPCookieStoreObserver {
     }
 }
 
-extension PebblePage: WKScriptMessageHandler {
+/// What WebKit was told to end when the phone locked. Tells once what had no answer after 2 s.
+@MainActor private final class Ending {
+    enum Step: String, CaseIterable { case microphone, camera, voiceMode = "voice mode", sound }
+    private var missing = Set(Step.allCases)
+    private var timer: Timer?
+    private let tell: (Set<Step>) -> Void
+
+    init(_ tell: @escaping (Set<Step>) -> Void) {
+        self.tell = tell
+        let timer = Timer(timeInterval: 2, repeats: false) { [self] _ in MainActor.assumeIsolated { finish() } }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func did(_ step: Step) {
+        missing.remove(step)
+        if missing.isEmpty { finish() }
+    }
+
+    private func finish() {
+        guard let timer else { return }
+        timer.invalidate()
+        self.timer = nil
+        tell(missing)
+    }
+}
+
+/// On the main thread, also while its queue stands still.
+func onMainLoop(_ action: @escaping @MainActor @Sendable () -> Void) {
+    RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated(action) }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+}
+
+/// WebKit keeps what gets the messages. The page itself would then never go away, nor its web process.
+@MainActor private final class Messages: NSObject, WKScriptMessageHandler {
+    private weak var page: PebblePage?
+    init(page: PebblePage) { self.page = page }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        page?.receive(message)
+    }
+}
+
+extension PebblePage {
+    fileprivate func receive(_ message: WKScriptMessage) {
         guard message.webView === view, isPebble(message.frameInfo), let body = message.body as? [String: Any]
         else { return }
         if body["settings"] as? Bool == true { openSettings() }

@@ -5,6 +5,7 @@ import XCTest
 @MainActor
 final class AppTests: XCTestCase {
     private let app = XCUIApplication()
+    private var isReady = false
     private let server = URL(string: "http://localhost:8765")!
 
     override func setUp() async throws {
@@ -14,6 +15,24 @@ final class AppTests: XCTestCase {
         app.resetAuthorizationStatus(for: .microphone)
         // Simulators keep logins, also when the app is deleted.
         _ = try await post("fake/reset", [:])
+        isReady = true
+    }
+
+    /// Not `async`: after a failure in an `async` test that would wait forever for the main thread.
+    override nonisolated func tearDown() {
+        nonisolated(unsafe) let test = self
+        MainActor.assumeIsolated { if test.isReady { test.staysOpen() } }
+    }
+
+    /// Xcode often only says that something was not found, and XCTest drops what a failed test finds
+    /// out later. So the first message says it. `report_tests.py` goes by these words.
+    override nonisolated func record(_ issue: XCTIssue) {
+        var issue = issue
+        nonisolated(unsafe) let test = self
+        if MainActor.assumeIsolated({ test.isReady && test.app.state == .notRunning }) {
+            issue.compactDescription = "THE APP CRASHED. \(issue.compactDescription)"
+        }
+        super.record(issue)
     }
 
     func testFirstRunAndThePage() {
@@ -158,7 +177,7 @@ final class AppTests: XCTestCase {
 
         // Logging out ends it, also when the app started with the login.
         goHome()
-        app.terminate()
+        quit()
         app.launch()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
         answer = try await ask("calendar_list")
@@ -296,7 +315,7 @@ final class AppTests: XCTestCase {
         let web = app.webViews.firstMatch
         logIn()
         goHome()  // WebKit writes the login to disk now at the latest
-        app.terminate()
+        quit()
         app.launch()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
 
@@ -314,12 +333,12 @@ final class AppTests: XCTestCase {
         logIn()
         openSettings()
         try logOut()
-        app.terminate()
+        quit()
         app.launch()
         logIn()
         for _ in 1...2 {
             goHome()
-            app.terminate()
+            quit()
             app.launch()
             XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
         }
@@ -413,11 +432,36 @@ final class AppTests: XCTestCase {
 
     private var result: XCUIElement { app.staticTexts["result"] }
 
+    private func quit() {
+        staysOpen()
+        app.terminate()
+    }
+
+    private func staysOpen() { XCTAssertNotEqual(app.state, .notRunning, "after the test") }
+
     private func logIn() {
         let web = app.webViews.firstMatch
-        XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 20))
-        web.buttons["Log in"].tap()
+        // GitHub's Mac sometimes needs 20 s to start WebKit's processes. No promise of the app.
+        XCTAssert(web.staticTexts["Logged out"].waitForExistence(timeout: 60))
+        let button = web.buttons["Log in"]
+        XCTAssert(standsStill(button, in: web), "no place to tap: \(button.frame)")
+        button.tap()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 10))
+    }
+
+    /// Two looks find it at the same place in the page. In CI iOS once gave the place as if the new
+    /// page was still shrunk to 402/980 of its size, and the tap hit another button. So it must also
+    /// be as far from the edge as the page's style says: 28 points, not 11.
+    private func standsStill(_ button: XCUIElement, in web: XCUIElement) -> Bool {
+        let end = ContinuousClock.now + .seconds(10)
+        var last = CGRect.null
+        while .now < end {
+            let place = button.frame
+            if place == last, web.frame.contains(place), place.minX >= 28 { return true }
+            last = place
+            RunLoop.current.run(until: .now + 0.1)
+        }
+        return false
     }
 
     /// The way of a person: pebble's settings page, and in its list the app's own.
@@ -461,6 +505,8 @@ final class AppTests: XCTestCase {
         // On a busy Mac iOS took 12 seconds to ask.
         XCTAssert(allow.waitForExistence(timeout: 30))
         allow.tap()
+        // In CI on iOS 27 the question once stayed, and the app went on without the permission.
+        XCTAssert(allow.waitForNonExistence(timeout: 10), "iOS still asks after the tap on \"\(button)\"")
     }
 
     private func goHome() {

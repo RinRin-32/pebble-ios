@@ -13,6 +13,33 @@ xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTes
   run, login, dialogs, windows, files, and the simulator's calendar through the
   device socket. Each test starts by ending all logins.
 - CI runs both, the format check and a search for secrets. Warnings are errors.
+- **What has to pass in CI:** on iOS 26 (`test-ios-26`) every test. On iOS 27 (`test`) the build and the
+  logic tests in Swift Testing. The classes `CookieListenerTests`, `LoginWatchTests` and `VoiceTests` and
+  the app tests run there too, but are only reported, in the summary of the job. A new class has to pass.
+  A crash of the app is red there too, in every test, and so is a run that broke down: no result, fewer tests than there are, or red without a failed test.
+  Why: on GitHub's iOS 27 simulator no page answered for minutes, in the whole app, and then it went on
+  by itself. On iOS 26 that did not happen, neither there nor on a Mac at a desk. Read the report each time all the
+  same: it may be a fault of the app. When iOS 27 has been green for some weeks, every test has to pass
+  there again.
+- When a voice test fails, its log says which kind it is. `STOOD STILL BEFORE THE LOCK`: the
+  simulator or WebKit did not answer for 10 s, and the test says nothing about the app.
+  `THE APP DID NOT END VOICE`: a fault of the app, also if something stood still.
+- `Waited for <…>` names the step a voice test was at. `NO ANSWER to <…>` is a question WebKit did not
+  answer within 5 s. The test then asks again until its own limit. `SWIFT SLEEP MISSING` counts
+  sleeps that did not come back; the tests do not wait for them.
+- The voice tests are XCTest and not `async`: they turn the main run loop themselves. In CI on iOS 27
+  `async` ones stood still, also after the page had answered. `RESUMED BUT NOT RUN` says that the
+  answer came and Swift did not run the waiting task again; `NEITHER ANSWER NOR TIMER` that nothing came.
+- Before the first test that needs WebKit, `WebKitStart` waits once (`BeforeAllTests`), up to 90 s, until a
+  page is there and WebKit takes a cookie, tells of it and deletes it. The app has no part in that. On
+  GitHub's busy Mac this took 50 s. It is no test itself: `WebKit is up after …` says how long it took,
+  and after `WEBKIT DID NOT START` the tests go on, with the same limits as without it.
+- After a page on the screen made a sound, WebKit tells of no changed cookie until the app starts again
+  (iOS 26.4, also without our app). The app in front therefore looks for the login itself, every 5 s.
+  `CookieListenerTests` needs WebKit's notices, so it runs before every test with sound, by its name.
+  `OUR PAGE WAS NOT TOLD IN TIME`: a fault of the app. `WEBKIT TOLD NOBODY`: a second listener heard
+  nothing either. Both are red.
+- `-parallel-testing-enabled NO` also keeps the logic tests one after another, across suites.
 
 ## Where the safety rules are tested
 
@@ -25,7 +52,7 @@ xcrun swift-format lint --strict --recursive Pebble PebbleShare Shared PebbleTes
 | 5 logs | `logsHoldNoContent` |
 | 6 other people, one occurrence | `refusesWhatIsNotOurs`, `otherPeopleAreSeen`, `eventsWithOthersSaySo`, `anInvitationFromAMomentAgoCounts`, `onlyTheOneOccurrence` |
 | 7 location | `locationIsOffAtFirst`, `onlyTheAreaUnlessExact`, `notInTheBackground`, `leftMeanwhile`, `theTownIsFoundByTheArea`, `aSlowNameDoesNotHoldThePosition`, `everyUseIsShown`, `placesAreNearAndSorted`, `testLocation` |
-| 8 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `aSavedChangeIsNotReportedAsStopped`, `whatMayBeSavedIsNeverNotDone`, `aSavedChangeIsAnsweredHoweverLong`, `aFailedChangeLeavesNothingBehind`, `aListMayGoAwayAtAnyMoment`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `aQuestionNeverUsesAnOldLogin`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar` |
+| 8 less access, logging out | `lessAccessIsNoticed`, `lessAccessStopsWhatRuns`, `aSavedChangeIsNotReportedAsStopped`, `whatMayBeSavedIsNeverNotDone`, `aSavedChangeIsAnsweredHoweverLong`, `aFailedChangeLeavesNothingBehind`, `aListMayGoAwayAtAnyMoment`, `nothingIsSavedAfterACancel`, `theLoginIsRemovedAgainAfterThePageEnded`, `withoutAnAnswerNobodyIsLoggedOut`, `aStartWithoutAnAnswerOpensNothing`, `aNewAddressAfterAStuckStart`, `aLogoutAfterAStuckStart`, `ofTwoLogoutsNoneIsDoneWithoutAnAnswer`, `aSecondLogoutIsIgnored`, `aLateAnswerDeletesNoNewLogin`, `closedInTheMiddle`, `aQuestionNeverUsesAnOldLogin`, `stuckAfterTheFirstPassGoesOn`, `aFrozenPageGoesAway`, `testALogoutAfterASoundIsNoticed`, `testTheAppLooksForTheLoginItself`, `testAChangeSeenWhileAskingIsTold`, `testALoginAfterNoneIsToldToWhoAsks`, `testALostAnswerDoesNotEndTheLooking`, `testLogoutAndANewLoginSurviveARestart`, `aLogoutIsNoticedAfterANewStart`, `disconnectingEndsItUntilTheNextLogin`, `testCalendar`, `testLockingEndsVoiceMode`, `testTheMicrophoneGoesOffWhileTheMainQueueStands`, `testAFrozenPageGoesWithItsMicrophone`, `testWithoutVoiceTheAppStopsLooking`, `testWhatStartsBehindTheLockGoesOff`, `testSoundAtTheLastLookIsSeen`, `testSoundBesideAPausedOneIsSeen`, `testAnotherAppDoesNotEndVoiceMode`, `testLockingEndsTheMicrophoneWithoutVoiceMode`, `testVoiceModeThatStaysGoesWithItsPage`, `testLockingForgetsVoiceModeThatWaits`, `testLockingStopsReadingAloud` |
 | 9 Siri and shortcuts | `approvalsAreLeftToTheApp`, `onlyKnownCalls`, `askingNeedsAnUnlockedPhone`, `shortcutsNeedTheirSwitchAndALogin`, `aRunningQuestionStops`, `aLockedPhoneAsksNothing`, `aNewerActionReplacesVoiceMode`, `voiceModeDoesNotStartLate`, `aLostAnswerIsNotAskedTwice` |
 | 10 only in front | `connectsOnlyInFront`, `aQuestionFromBehindGetsNothingOfThePhone`, `notInTheBackground` |
 | 11 share sheet | `theShareSheetHasTheLoginOnlyWhileItIsOn`, `aStartAfterALogoutClearsTheShareSheet`, `sharedTextIsNeverInTheMessage`, `aNewAddressMeanwhileGetsNothing`, `cancellingSaysThatPebbleMayHaveIt`, `testShareSheet` |
@@ -38,8 +65,19 @@ The simulator cannot show these. Install the app with your own team in
 1. **Voice mode**: start it, allow the microphone, talk. The reply comes from the
    loudspeaker and does not interrupt itself. Talk over it: it stops.
 2. **Camera** in voice mode, front and back.
-3. **Background**: during voice mode, go to the Home Screen and lock the phone. The
-   conversation should go on; note it if it does not.
+3. **Another app and the lock**. Write down the iOS version: it should be iOS 27, where
+   the simulator sometimes stood still.
+   - During voice mode, go to the Home Screen: the conversation should go on; note it if it
+     does not. Then lock the phone, with a passcode set. Note how long it takes until the
+     reply stops and the orange dot of the microphone is gone. Unlock: the chat is there,
+     without voice mode. Once more with pebble in front.
+   - Start and end voice mode five times. Start it a sixth time, wait until it answers, then
+     lock: within about 15 seconds the orange dot is gone and the voice silent. Do all of
+     this three times.
+   - Start voice mode, take a call, lock, and let the other side hang up while the phone is
+     still locked. Wait 15 seconds: no orange dot and no voice, also after unlocking.
+   - Let pebble read a message aloud and lock: it stops too.
+   - Lock for a minute, then start "Voice mode" with the Action button: it stays on.
 4. **A call** during voice mode, answered and declined. Afterwards it hears and
    speaks again.
 5. **Photos and files**: attach one from the library, one from the camera, a PDF.

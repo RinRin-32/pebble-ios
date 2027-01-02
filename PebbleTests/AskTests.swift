@@ -177,6 +177,7 @@ final class FakeServer: URLProtocol {
     private let address = try! ServerAddress("http://localhost:1")
     private var state = UIApplication.State.active
     private var isUnlocked = true
+    private let notices = NotificationCenter()
 
     init() { (defaults, name) = testDefaults() }
     deinit { UserDefaults.standard.removePersistentDomain(forName: name) }
@@ -193,7 +194,9 @@ final class FakeServer: URLProtocol {
         return AppModel(
             settings: settings, data: FakeData([login]), limit: Limit { _, _ in },
             look: { Allowed(entries: [.event], location: false) },
-            phone: Phone(state: { [unowned self] in state }, isUnlocked: { [unowned self] in isUnlocked }),
+            phone: Phone(
+                state: { [unowned self] in state }, isUnlocked: { [weak self] in self?.isUnlocked ?? true },
+                notices: notices),
             web: FakeServer.session(server))
     }
 
@@ -229,8 +232,7 @@ final class FakeServer: URLProtocol {
             await model.use(try ServerAddress("http://localhost:2"))
             problem = .loggedOut
         case .lock:
-            NotificationCenter.default.post(
-                name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+            notices.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
             problem = .locked
         }
         await #expect(throws: problem) { try await visit.value }

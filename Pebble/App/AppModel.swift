@@ -14,6 +14,7 @@ final class AppModel {
     let locator = Locator()
     /// What pebble just did with the location, shown for a moment.
     private(set) var notice: String?
+    @ObservationIgnored private var noticeEnd: Task<Void, Never>?
     /// What iOS allows. The settings show it, and iOS does not tell them about changes.
     private(set) var allowed: Allowed
     @ObservationIgnored private let look: () -> Allowed
@@ -30,6 +31,10 @@ final class AppModel {
     /// what began before must not go on.
     @ObservationIgnored private var visit = 0
     @ObservationIgnored private var lock: (any NSObjectProtocol)?
+    @ObservationIgnored private var lockWatch: Timer?
+    @ObservationIgnored private var loginWatch: Timer?
+    /// How often the app looked with nothing going on that a lock would end.
+    @ObservationIgnored private var quietLooks = 0
     /// Logging out, or going to another address. It can take half a minute.
     private(set) var isLeaving = false
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
@@ -77,9 +82,14 @@ final class AppModel {
         // Siri can start the app without opening it. Then nothing is given out.
         device.suspend()
         settings.shortcutsOff = { [weak self] in self?.stopQuestions(.switchedOff) }
-        lock = NotificationCenter.default.addObserver(
-            forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.stopQuestions(.locked) } }
+        lock = phone.notices.addObserver(
+            forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            guard Thread.isMainThread else { return onMainLoop { self?.locked() } }
+            MainActor.assumeIsolated { self?.locked() }
+        }
+        page.isLocked = { !phone.isUnlocked() }
+        page.endedLocked = { [weak self] in self?.locked() }
         settings.accessReduced = { [weak self] in self?.device.accessReduced() }
         if page.hasToFinishLogout {
             // Logging out needs it, also when this start does not get further.
@@ -174,6 +184,53 @@ final class AppModel {
         questions.forEach { $0.stop(problem) }
     }
 
+    /// The microphone first. No task and nothing sent to the main queue: both can stand still.
+    private func locked() {
+        var (time, isDone) = (UIBackgroundTaskIdentifier.invalid, false)
+        let end = {
+            isDone = true
+            UIApplication.shared.endBackgroundTask(time)
+            time = .invalid
+        }
+        page.endVoice(end)
+        stopLooking()
+        stopQuestions(.locked)
+        // Without the microphone iOS would stop the app before the page is done.
+        time = phone.timeBehind { MainActor.assumeIsolated(end) }
+        if isDone { end() }
+    }
+
+    /// iOS does not always tell of the lock, so the app also looks while it is behind.
+    private func watchLock() {
+        stopLooking()
+        quietLooks = 0
+        let timer = Timer(timeInterval: phone.lookAgain, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.lookForLock() }
+        }
+        lockWatch = timer
+        RunLoop.main.add(timer, forMode: .common)
+        lookForLock()
+    }
+
+    private func stopLooking() {
+        lockWatch?.invalidate()
+        lockWatch = nil
+    }
+
+    /// Until the lock, or until the page had no sound and nothing was recorded or asked for a while.
+    private func lookForLock() {
+        guard phone.isUnlocked() else { return locked() }
+        quietLooks = questions.isEmpty && !page.isRecording ? quietLooks + 1 : 0
+        if quietLooks > 30 { lockWatch?.invalidate() }
+        page.ifSound { [weak self] in
+            guard let self, let lockWatch else { return }
+            quietLooks = 0
+            // It came just as the app stopped looking.
+            if !lockWatch.isValid { watchLock() }
+        }
+    }
+
     private var isOpen: Bool { phone.state() != .background }
 
     /// The calendar, reminders and location are only for the app in front.
@@ -198,11 +255,13 @@ final class AppModel {
         page.perform(.open(chat))
     }
 
-    private func show(_ notice: String) {
+    func show(_ notice: String) {
         self.notice = notice
-        Task {
-            try? await Task.sleep(for: .seconds(5))
-            if self.notice == notice { self.notice = nil }
+        noticeEnd?.cancel()
+        noticeEnd = Task {
+            await phone.noticeTime()
+            // A newer one, also with the same text, stays its whole time.
+            if !Task.isCancelled { self.notice = nil }
         }
     }
 
@@ -215,7 +274,9 @@ final class AppModel {
     func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
+            loginWatch?.invalidate()
             endBackground()
+            watchLock()
             guard device.isBusy else { return device.suspend() }
             // Some time to finish a request. iOS says when it is over.
             background = UIApplication.shared.beginBackgroundTask { [weak self] in
@@ -223,11 +284,25 @@ final class AppModel {
             }
         case .active:
             endBackground()
+            stopLooking()
             allowed = look()
             device.resume()
             page.wake()
+            watchLogin()
         default: break
         }
+    }
+
+    /// Pebble logs in and out without loading a page, and WebKit does not always tell.
+    private func watchLogin() {
+        loginWatch?.invalidate()
+        let timer = Timer(timeInterval: phone.lookForLogin, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.page.lookForLogin() }
+        }
+        loginWatch = timer
+        RunLoop.main.add(timer, forMode: .common)
+        page.lookForLogin(anew: true)
     }
 
     private func leave() {
@@ -285,6 +360,18 @@ struct Allowed: Equatable {
 @MainActor struct Phone {
     var state: @MainActor () -> UIApplication.State = { UIApplication.shared.applicationState }
     var isUnlocked: @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+    /// Asks iOS to let the app finish something after it left the screen. Runs the action if that takes too long.
+    var timeBehind: @MainActor (@escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier = {
+        UIApplication.shared.beginBackgroundTask(expirationHandler: $0)
+    }
+    /// How long a notice stays.
+    var noticeTime: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
+    /// Seconds until the app looks again whether the phone is locked.
+    var lookAgain: TimeInterval = 1
+    /// Seconds until the app in front looks again whether the login has changed.
+    var lookForLogin: TimeInterval = 5
+    /// Where iOS tells of the lock.
+    var notices = NotificationCenter.default
 }
 
 extension DeviceError {
