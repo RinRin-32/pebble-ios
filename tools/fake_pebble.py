@@ -187,6 +187,8 @@ class Handler(BaseHTTPRequestHandler):
             self.answer({"chats": chats})
         elif self.path == "/fake/request":
             self.answer(ask(json.loads(body)))
+        elif self.path == "/fake/login":  # the newest one
+            self.answer({"login": login})
         elif self.path == "/fake/reset":  # every login ends
             login = str(uuid.uuid4())
             frames.clear()
@@ -243,13 +245,14 @@ def ask(request: dict) -> dict:
     with changed:
         if not changed.wait_for(lambda: device, timeout=10):
             return {"error": "no device"}
-        send(device, request)
+        asked = device
+        send(asked, request)
 
         def result():
             return next((f for f in frames if f.get("id") == request["id"]), None)
 
-        changed.wait_for(result, timeout=12)
-        return result() or {"error": "no answer"}
+        changed.wait_for(lambda: result() or device is not asked, timeout=12)
+        return result() or {"error": "no answer" if device is asked else "closed"}
 
 
 if __name__ == "__main__":

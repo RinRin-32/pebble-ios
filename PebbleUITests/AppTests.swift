@@ -165,8 +165,8 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(answer["ok"] as? Bool, true)
         goHome()
         app.activate()
-        answer = try await ask("calendar_list")
-        XCTAssertEqual(answer["ok"] as? Bool, true)
+        answer = try await askWhileClosing("calendar_list")
+        XCTAssertEqual(answer["ok"] as? Bool, true, "\(answer)")
 
         // Disconnected in pebble: it stays so until the person connects again.
         _ = try await post("fake/drop", ["code": 4003])
@@ -176,15 +176,14 @@ final class AppTests: XCTestCase {
         XCTAssertEqual(answer["ok"] as? Bool, true)
 
         // Logging out ends it, also when the app started with the login.
-        goHome()
-        quit()
+        try await quitWithLogin()
         app.launch()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
         answer = try await ask("calendar_list")
         XCTAssertEqual(answer["ok"] as? Bool, true)
         openSettings()
         try logOut()
-        answer = try await ask("calendar_list")
+        answer = try await askWhileClosing("calendar_list")
         XCTAssertEqual(answer["error"] as? String, "no device")
     }
 
@@ -314,8 +313,7 @@ final class AppTests: XCTestCase {
         app.launch()
         let web = app.webViews.firstMatch
         logIn()
-        goHome()  // WebKit writes the login to disk now at the latest
-        quit()
+        try await quitWithLogin()
         app.launch()
         XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
 
@@ -326,7 +324,7 @@ final class AppTests: XCTestCase {
 
     /// Closed right after a logout, the app must not find the old login again, and the
     /// next one has to stay.
-    func testLogoutAndANewLoginSurviveARestart() throws {
+    func testLogoutAndANewLoginSurviveARestart() async throws {
         app.launchArguments = ["-address", server.absoluteString]
         app.launch()
         let web = app.webViews.firstMatch
@@ -337,8 +335,7 @@ final class AppTests: XCTestCase {
         app.launch()
         logIn()
         for _ in 1...2 {
-            goHome()
-            quit()
+            try await quitWithLogin()
             app.launch()
             XCTAssert(web.staticTexts["Logged in"].waitForExistence(timeout: 15))
         }
@@ -437,6 +434,22 @@ final class AppTests: XCTestCase {
         app.terminate()
     }
 
+    /// Goes home and ends the app once the login is on disk. WebKit writes it 2 s after it came. Ended
+    /// together with WebKit's own process before that, the app starts logged out (seen in CI).
+    private func quitWithLogin() async throws {
+        goHome()
+        let answer = try await post("fake/login", [:])
+        let login = try XCTUnwrap(answer["login"] as? String)
+        // In the simulator WebKit keeps the cookies of all apps in one file, beside the folders of the apps.
+        let parts = NSHomeDirectory().components(separatedBy: "/Containers/")
+        let file = URL(filePath: parts[0]).appending(path: "Library/Cookies/Cookies.binarycookies")
+        let end = ContinuousClock.now + .seconds(10)
+        func isSaved() -> Bool { (try? Data(contentsOf: file))?.range(of: Data(login.utf8)) != nil }
+        while !isSaved(), .now < end { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssert(isSaved(), "WebKit has not written the login to disk")
+        quit()
+    }
+
     private func staysOpen() { XCTAssertNotEqual(app.state, .notRunning, "after the test") }
 
     private func logIn() {
@@ -523,6 +536,13 @@ final class AppTests: XCTestCase {
 
     private func ask(_ action: String, _ params: [String: Any] = [:]) async throws -> [String: Any] {
         try await post("fake/request", ["action": action, "params": params])
+    }
+
+    /// The app has just closed its connection, and pebble may not know yet: a request into the old one
+    /// gets no answer. Then once more.
+    private func askWhileClosing(_ action: String) async throws -> [String: Any] {
+        let answer = try await ask(action)
+        return answer["error"] as? String == "closed" ? try await ask(action) : answer
     }
 
     private func post(_ path: String, _ body: [String: Any]) async throws -> [String: Any] {
