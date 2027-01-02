@@ -29,7 +29,9 @@ final class AppTests: XCTestCase {
     override nonisolated func record(_ issue: XCTIssue) {
         var issue = issue
         nonisolated(unsafe) let test = self
-        if MainActor.assumeIsolated({ test.isReady && test.app.state == .notRunning }) {
+        // XCTest's words when it ended the app itself and heard of it too late. The app is gone then too.
+        let wasEnded = issue.compactDescription.hasPrefix("Failed to terminate ")
+        if !wasEnded, MainActor.assumeIsolated({ test.isReady && test.app.state == .notRunning }) {
             issue.compactDescription = "THE APP CRASHED. \(issue.compactDescription)"
         }
         super.record(issue)
