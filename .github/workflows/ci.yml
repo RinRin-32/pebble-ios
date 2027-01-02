@@ -34,7 +34,7 @@ jobs:
   # reported, in the job's summary. Why, and until when: docs/TESTING.md.
   test:
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
       OPTIONS: >-
@@ -49,16 +49,21 @@ jobs:
       # Throwaway: when does the capture of a frozen page end?
       - name: Measure
         run: |
-          xcrun simctl boot "iPhone 17"; xcrun simctl bootstatus "iPhone 17" > /dev/null
+          xcrun simctl list runtimes
+          xcrun simctl list runtimes | grep -q "iOS 27.3" || xcodebuild -downloadPlatform iOS -buildVersion 27.3 | tail -3
+          xcrun simctl list runtimes
+          RUNTIME=$(xcrun simctl list runtimes | grep "iOS 27.3" | tail -1 | grep -oE "com.apple.CoreSimulator.SimRuntime[^ ]*")
+          ID=$(xcrun simctl create "Newest" "iPhone 17" "$RUNTIME"); echo "simulator $ID, $RUNTIME"
+          xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" > /dev/null
           WHAT='subsystem == "com.apple.WebKit" OR subsystem == "com.apple.browserEngineKit" OR eventMessage CONTAINS "DIAG"'
-          xcrun simctl spawn booted log stream --level debug --style compact --predicate "$WHAT" > webkit.log 2>&1 &
+          xcrun simctl spawn "$ID" log stream --level debug --style compact --predicate "$WHAT" > webkit.log 2>&1 &
           (until grep -q "DIAG A lock" webkit.log; do sleep 0.5; done; sleep 8
            P=$(grep -m1 "DIAG A lock" webkit.log | sed -E 's/.*process ([0-9]+) .*/\1/'); sample "$P" 2 -file frozen.sample) > sample.out 2>&1 &
-          eval xcodebuild "$OPTIONS" -resultBundlePath diag.xcresult \
-            -only-testing:PebbleTests/VoiceTests/testDiagA_letGoAsTheApp \
-            -only-testing:PebbleTests/VoiceTests/testDiagB_callsOnTheFrozenPage \
-            -only-testing:PebbleTests/VoiceTests/testDiagC_afterLettingGo \
-            -only-testing:PebbleTests/VoiceTests/testDiagD_healthyPage test-without-building || true
+          for N in 1 2; do
+            xcodebuild -project Pebble.xcodeproj -scheme Pebble -derivedDataPath build -destination "id=$ID" \
+              -parallel-testing-enabled NO -only-testing:PebbleTests/VoiceTests/testDiagA0_healthyPage \
+              -only-testing:PebbleTests/VoiceTests/testDiagA_letGoAsTheApp test-without-building || true
+          done
           sleep 3; kill %1 || true
           grep -E "DIAG |AudioCapture(Source|Unit)::|didBecomeUnresponsive|shutDown:|WebPageProxy::close:" webkit.log | cut -c12-230
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

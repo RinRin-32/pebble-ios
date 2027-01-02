@@ -263,7 +263,7 @@ import XCTest
         let (model, pid) = try frozen()
         mark("A lock", pid)
         autoreleasepool { lock(.told, model) }
-        watchProcess(pid, for: 40)
+        watchProcess(pid, for: 20)
         kill(pid, SIGKILL)
         wait(1)
         _ = model
@@ -324,8 +324,39 @@ import XCTest
         _ = (model, other)
     }
 
+    /// The old view stays held here on purpose. A new site may get a new process, and the old one its end.
+    private func sentAway(_ name: String, _ go: (WKWebView) throws -> Void) throws {
+        let (model, pid) = try frozen()
+        let view = model.page.view
+        (view.navigationDelegate, view.uiDelegate) = (nil, nil)
+        mark("E \(name)", pid)
+        try go(view)
+        watchProcess(pid, for: 6)
+        let now = (view.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
+        mark("E \(name) end, the view has process \(now), shows \(view.url?.absoluteString.prefix(40) ?? "nothing")", pid)
+        kill(pid, SIGKILL)
+        wait(0.5)
+        _ = model
+    }
+    func testDiagE1_file() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "empty.html")
+        try Data("<p>".utf8).write(to: file)
+        try sentAway("file") { $0.loadFileURL(file, allowingReadAccessTo: file) }
+    }
+    func testDiagE2_simulated() throws {
+        try sentAway("simulated") {
+            $0.loadSimulatedRequest(URLRequest(url: URL(string: "https://empty.invalid/")!), responseHTML: "<p>")
+        }
+    }
+    func testDiagE3_blank() throws {
+        try sentAway("blank") { $0.load(URLRequest(url: URL(string: "about:blank")!)) }
+    }
+    func testDiagE4_data() throws {
+        try sentAway("data") { $0.load(URLRequest(url: URL(string: "data:text/html,x")!)) }
+    }
+
     /// To compare: a page that answers.
-    func testDiagD_healthyPage() throws {
+    func testDiagA0_healthyPage() throws {
         let model = try autoreleasepool { try talk(Self.dictating) }
         shown = nil
         let pid = (model.page.view.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
