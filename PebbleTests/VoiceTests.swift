@@ -421,7 +421,11 @@ import XCTest
 
     /// A page whose script never ends answers nothing, also not that its microphone is off. On
     /// the screen as in the app, which does not change behind the lock.
-    func testAFrozenPageGoesWithItsMicrophone() throws {
+    func testAFrozenPageGoesWithItsMicrophone() throws { try aFrozenPageGoes(queueHeld: false) }
+    /// What waits in the queue may hold the old page. In CI it stayed until the queue went on. The app
+    /// cannot change that, but it lets the page go in the same time.
+    func testAFrozenPageIsLetGoWhileTheQueueIsHeld() throws { try aFrozenPageGoes(queueHeld: true) }
+    private func aFrozenPageGoes(queueHeld: Bool) throws {
         // What is touched in here is let go at its end, or the test would keep the page.
         let (model, screen, computing) = try autoreleasepool {
             let model = try talk(Self.dictating)
@@ -442,10 +446,27 @@ import XCTest
         weak let frozen = autoreleasepool { model.page.view }
         turn()
         let start = ContinuousClock.now
-        watch.step("frozen page gone, queue held")
-        holdingTheQueue({ self.lock(.told, model) }, while: { frozen != nil })
-        XCTAssert(frozen == nil)
-        XCTAssert(.now - start < .seconds(5))
+        watch.step("frozen page let go")
+        let isShown: @MainActor () -> Bool = { frozen != nil && model.page.view === frozen }
+        if queueHeld {
+            holdingTheQueue(
+                {
+                    DispatchQueue.main.async { [view = model.page.view] in _ = view }
+                    self.lock(.told, model)
+                }, while: isShown)
+        } else {
+            autoreleasepool { lock(.told, model) }
+            try untilNot("frozen page let go", isShown)
+        }
+        let letGo = ContinuousClock.now - start
+        XCTAssertFalse(autoreleasepool(invoking: isShown))
+        XCTAssert(letGo < .seconds(5), "\(letGo)")
+        // Only the end of its process is sure to end its microphone. Nobody but WebKit ends it here.
+        try untilNot("frozen page gone") { frozen != nil }
+        let gone = ContinuousClock.now - start
+        try untilNot("its process ended") { computing.isRunning }
+        note("frozen page: let go after \(letGo), gone \(gone), its process \(ContinuousClock.now - start)")
+        if !queueHeld { XCTAssert(gone < .seconds(5), "\(gone)") }
         XCTAssertFalse(watch.stoodStill(besidesThePage: true), watch.verdict)
     }
 

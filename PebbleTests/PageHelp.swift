@@ -117,6 +117,8 @@ extension WKWebView {
             "const end = Date.now() + 40000; while (Date.now() < end) {}; 1", completionHandler: nil)
     }
 
+    var isRunning: Bool { process > 1 && kill(process, 0) == 0 }
+
     func end() {
         // 0 and less would mean other processes too.
         guard process > 1 else { return note("frozen page: no process id, it ends by itself") }
