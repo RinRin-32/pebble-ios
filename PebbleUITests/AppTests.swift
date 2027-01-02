@@ -67,9 +67,7 @@ final class AppTests: XCTestCase {
         XCTAssert(web.staticTexts["Frame microphone: NotAllowedError"].waitForExistence(timeout: 10))
         web.buttons["Microphone"].tap()
         // iOS asks for itself too; some simulators allow it without asking.
-        let ios = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons
-        let yes = ios.matching(NSPredicate(format: "label IN {'Allow', 'OK'}")).firstMatch
-        if yes.waitForExistence(timeout: 5) { yes.tap() }
+        if button(ofIOS: ["Allow", "OK"]).waitForExistence(timeout: 5) { allow("Allow", "OK") }
         let said = web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Microphone'")).firstMatch
         XCTAssert(said.waitForExistence(timeout: 10))
         attach("microphone")
@@ -516,20 +514,32 @@ final class AppTests: XCTestCase {
         XCTAssert(app.webViews.firstMatch.staticTexts["Logged out"].waitForExistence(timeout: 30))
     }
 
-    private func allow(_ button: String) {
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        // iOS 27 has each button twice, one inside the other.
-        let allow = springboard.alerts.buttons[button].firstMatch
+    /// The names of the button, which depend on the version of iOS.
+    private func allow(_ names: String...) {
+        let allow = button(ofIOS: names)
         // On a busy Mac iOS took 12 seconds to ask.
         XCTAssert(allow.waitForExistence(timeout: 30))
+        let question = springboard.alerts.firstMatch.label
         allow.tap()
-        // In CI on iOS 27 the question once stayed, and the app went on without the permission.
-        XCTAssert(allow.waitForNonExistence(timeout: 10), "iOS still asks after the tap on \"\(button)\"")
+        // iOS drops a touch while its question still opens, and the button shows nothing of that.
+        let same = springboard.alerts[question]
+        if !same.waitForNonExistence(timeout: 5) {
+            print("SECOND TAP on \(names), iOS still asks: \(question)")
+            allow.tap()
+        }
+        XCTAssert(same.waitForNonExistence(timeout: 10), "iOS still asks after two taps on \(names)")
     }
+
+    private func button(ofIOS names: [String]) -> XCUIElement {
+        // iOS 27 has each button twice, one inside the other.
+        springboard.alerts.buttons.matching(NSPredicate(format: "label IN %@", names)).firstMatch
+    }
+
+    private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 
     private func goHome() {
         XCUIDevice.shared.press(.home)
-        XCTAssert(XCUIApplication(bundleIdentifier: "com.apple.springboard").wait(for: .runningForeground, timeout: 10))
+        XCTAssert(springboard.wait(for: .runningForeground, timeout: 10))
     }
 
     private func attach(_ name: String) {
