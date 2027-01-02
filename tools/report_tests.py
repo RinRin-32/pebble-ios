@@ -2,7 +2,8 @@
 
     python3 tools/report_tests.py rest.xcresult=PebbleTests/VoiceTests.swift,… app.xcresult=…
 
-Failed tests are only reported. But it fails itself when the app crashed, and when a run broke down:
+Failed tests are only reported. But it fails itself when the app crashed, by the words of a test or by a
+crash report of the Mac (so all of them count: for CI, where the Mac is new), and when a run broke down:
 no readable result, fewer tests than the files have, or nothing that says why xcodebuild failed
 (RED, a list of results).
 """
@@ -20,6 +21,11 @@ CRASH = re.compile(r"\bcrashed\b|^Crash:|THE APP CRASHED")
 
 def tests_in(files: list[str]) -> int:
     return sum(len(re.findall(r"^    func test\w+\(", Path(f).read_text(), re.M)) for f in files)
+
+
+def crash_reports() -> list[str]:
+    folder = Path.home() / "Library/Logs/DiagnosticReports"
+    return sorted(file.name for file in folder.glob("**/Pebble*") if file.suffix in {".ips", ".crash"})
 
 
 def cases(result: str) -> list[dict] | None:
@@ -73,6 +79,9 @@ def main() -> int:
         more, happened = report(result, tests_in(files.split(",")), result in red)
         lines += ["", *more]
         what |= happened
+    for name in crash_reports():
+        lines += ["", f"- **CRASH** report of the Mac: `{name}`"]
+        what.add("crashed")
     titles = {"crashed": "the app crashed", "broke": "the run broke down", "failed": "tests failed (only reported)"}
     title = next((titles[name] for name in titles if name in what), "all green")
     text = "\n".join([f"## iOS 27: {title}", *lines, ""])

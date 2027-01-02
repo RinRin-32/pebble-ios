@@ -421,10 +421,10 @@ import XCTest
 
     /// A page whose script never ends answers nothing, also not that its microphone is off. On
     /// the screen as in the app, which does not change behind the lock.
-    func testAFrozenPageGoesWithItsMicrophone() throws { try aFrozenPageGoes(queueHeld: false) }
+    func testZFrozenPageGoesWithItsMicrophone() throws { try aFrozenPageGoes(queueHeld: false) }
     /// What waits in the queue may hold the old page. In CI it stayed until the queue went on. The app
     /// cannot change that, but it lets the page go in the same time.
-    func testAFrozenPageIsLetGoWhileTheQueueIsHeld() throws { try aFrozenPageGoes(queueHeld: true) }
+    func testZFrozenPageIsLetGoWhileTheQueueIsHeld() throws { try aFrozenPageGoes(queueHeld: true) }
     private func aFrozenPageGoes(queueHeld: Bool) throws {
         // What is touched in here is let go at its end, or the test would keep the page.
         let (model, screen, computing) = try autoreleasepool {

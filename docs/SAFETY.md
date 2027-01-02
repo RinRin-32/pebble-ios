@@ -34,11 +34,16 @@
    voice mode (microphone, camera, sound and connection), dictation and "Read aloud".
    None of them starts again after unlocking, and the chat stays. If the page gives no
    answer for 2 seconds while it records, the app opens the chat again in a new page, and
-   text that was typed but not sent is lost. Going to another app ends nothing. iOS does
-   not tell of the lock itself, only that the phone's data gets closed: about 10 seconds
-   later, or later still if the passcode is not asked for at once. Until then all of it
-   goes on, also through a short lock. Without a passcode iOS never says it, and all of it
-   goes on while the phone is locked.
+   text that was typed but not sent is lost. The microphone of such a frozen page ends
+   only when WebKit ends the page's process. Measured in the simulator: 2 seconds after the
+   app knows of the lock on iOS 26.4, 3 on iOS 27.3; later if the app's main queue stands
+   still and holds the page. **Older versions of iOS 27 have WebKit's bug 325090: on 27.2 the
+   microphone went on for as long as the page hung.** The app has found no way to end it
+   sooner there; iOS 27.3 has the fix.
+   Going to another app ends nothing. iOS does not tell of the lock itself, only that the
+   phone's data gets closed: about 10 seconds later, or later still if the passcode is not
+   asked for at once. Until then all of it goes on, also through a short lock. Without a
+   passcode iOS never says it, and all of it goes on while the phone is locked.
 9. Siri and shortcuts are off until switched on. They work only with the phone
    itself unlocked, and never answer an approval: a chat that needs one opens in the
    app. A question ends when the phone locks, on a logout, with a new address and
